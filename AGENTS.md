@@ -43,6 +43,8 @@ scripts/test.sh
 python ../pocket-financer-intelligence/scripts/sync_native_assets.py --check --target ios
 ```
 
+For interactive or visual verification on macOS, agents can drive the iOS Simulator via `xcrun simctl` (`list devices available`, `boot`, `install`, `launch`, and `io booted screenshot` to inspect UI state) or deploy to a paired physical device via `xcrun devicectl`. Keep local device identifiers, screenshots, and simulator artifacts out of git.
+
 ## Git, PRs & releases
 
 - Work on short-lived branches named `<type>/<short-description>` (for example `feat/account-alias-picker`, `fix/duplicate-window`, `chore/overhaul-tests-docs-ci`) targeting `main`.
