@@ -107,8 +107,16 @@ struct SmsOperationSnapshotFactory {
         )
     }
 
-    private static func resolveEligibility(override: Bool?) -> Bool {
+    static func resolveEligibility(
+        override: Bool?,
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
         if let override { return override }
+        #if DEBUG
+            if arguments.contains("--ui-testing-extractor-unavailable") {
+                return false
+            }
+        #endif
         #if canImport(FoundationModels)
             if case .available = SystemLanguageModel.default.availability {
                 return true
