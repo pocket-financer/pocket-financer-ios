@@ -9,7 +9,7 @@ Foreground processing executes the single canonical SMS pipeline contract (`pock
 1. `SmsPrefilter` (`sms-prefilter/1`) evaluates only the immutable SMS body before model invocation and settles unambiguous non-financial messages into body-free `tombstoned_excluded` records (`rawBody = ""`).
 2. `StructuralSmsAnalyzer` (`pocketfinancer.sms-analysis/2`) attaches deterministic clause boundaries, currency amounts, cues, and candidate spans as untrusted advisory evidence (`pocketfinancer.sms-extractor-input/1`). Advisory rules never act as an allowlist or semantic override.
 3. `FoundationSmsExtractor` runs Apple Foundation Models (`SystemLanguageModel.default`) serialized by `FoundationModelExecutionGate` using `prompts/apple-fm-sms-extractor.txt` and the 18-field `@Generable` guided flat schema (`schemas/apple-fm-flat.schema.json`), then deterministically projects the output into canonical `pocketfinancer.sms-extractor/1` JSON.
-4. `SmsExtractorValidator` treats every model response as untrusted and enforces a single JSON document (rejecting duplicate keys, floating-point numbers, and trailing content), Unicode-scalar span bounds and exact substring equality, exact `Int64` minor units, ISO-4217 currency markers, grounded debit/credit cues, normalized masked account or VPA references, and normalized counterparties.
+4. `SmsExtractorValidator` treats every model response as untrusted and enforces a single JSON document (rejecting duplicate keys, floating-point numbers, and trailing content), exact verbatim source evidence text (and exact Unicode-scalar coordinates when strict span coordinate checking is enabled in Settings, default off), exact `Int64` minor units, ISO-4217 currency markers, grounded debit/credit cues, normalized masked account or VPA references, and normalized counterparties.
 5. `SmsProcessingCoordinator` and `SmsProcessingStore` run `GroundedAccountResolver`, check the 5-minute (`300` seconds) duplicate window, record the gate decision, and settle atomically.
 
 ```mermaid
@@ -37,11 +37,11 @@ flowchart LR
 | --- | --- | --- |
 | App | `PocketFinancer/App/` | `PocketFinancerApp`, `StoreBootstrapView` fail-closed loading/recovery, `AppRootView`, `PrivacyShieldView`, `PendingAlertDrainPolicy` |
 | Data | `PocketFinancer/Data/` | Versioned SwiftData schemas (`PocketFinancerSchemaV1`..`V7`), `AppDatabase`, `SecureStoreFilePolicy`, `SmsProcessingStore` (leases, fencing, trace/feedback hash chains, atomic settlement, projections), domain models |
-| Domain | `PocketFinancer/Domain/` | `AccountNormalizer`, `AlertSourceIdentity`, `AlertProcessingDiagnostics` code presentation |
-| Services | `PocketFinancer/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, `ModelSelfTestService`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
+| Domain | `PocketFinancer/Domain/` | `AlertSourceIdentity`, `AlertProcessingDiagnostics` code presentation |
+| Services | `PocketFinancer/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
 | Intents | `PocketFinancer/Intents/` | Background-safe `ImportTransactionAlertIntent` durable inbox admission |
-| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Home`, `Transactions` (`ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `ReviewCorrectionView`, `GroundedReviewCorrectionView`, `TransactionDetailView`), and `Settings` (`ModelSelfTestReportView`) |
-| Shared | `PocketFinancer/Shared/` | `CurrencyFormatter`, `PrimaryCurrencySettings`, `ModelStatusView`, `TransactionRow`, `EmptyStateView` |
+| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Home`, `Transactions` (`ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `ReviewCorrectionView`, `GroundedReviewCorrectionView`, `TransactionDetailView`), and `Settings` |
+| Shared | `PocketFinancer/Shared/` | `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `TransactionRow`, `EmptyStateView` |
 | Contract assets | `PocketFinancer/Resources/SmsProcessing/` | `release-manifest.json` + 17 SHA-256-verified iOS schemas, profiles, and Apple FM prompt |
 
 ## Processing transparency and durable audit records
@@ -62,9 +62,9 @@ Pocket Financer exposes owner-visible local audit records without fabricating pr
 
 Displays the outcome summary, tombstone `retentionState` when discarded, linked `Transaction` and `Account` records, `DecisionTraceTimeline`, `SmsPersistenceDecision`, source evidence (or body-erased notice), verified `SmsContractAssets.extractorPrompt()`, `SmsSelectorAttempt` request/response, retry controls, and explicit iOS 26 Apple API limitations.
 
-### Synthetic self-test (`ModelSelfTestService`)
+### Optional strict span coordinate check (`ExtractionValidationSettings`)
 
-**Settings → Run Synthetic Model Test** executes an in-memory synthetic alert (`INR 500.00` debit at `Demo Store`) through `SmsOperationSnapshotFactory` and `SmsProcessingCoordinator` with an `.unresolved` account resolver. It verifies contract assets, locale check, guided generation, and host validation while routing safely to Review without touching the user ledger.
+**Settings → On-device intelligence → Strict span coordinate check** defaults to **off** (`strictSpanCoordinatesEnabled = false`). When off, `SmsExtractorValidator` still rejects empty or hallucinated evidence text, and resolves exact verbatim substrings in `source.unicodeScalars` to real Unicode-scalar coordinates (choosing the occurrence nearest any non-negative `start_scalar` hint, breaking ties to the earlier offset, or choosing the first occurrence when `start_scalar < 0`). When on, extracted `start_scalar`/`end_scalar` indices must strictly slice the declared text. Each `SmsProcessingOperation` snapshots `extractor.strict_span_coordinates` at admission; `"current"` retries read the current toggle, `"original"` retries preserve the parent snapshot (defaulting to `true` for legacy operations without the field), and grounded Review (`SmsReviewProjection`, `SmsProcessingStore`) always enforces strict Unicode-scalar coordinates.
 
 ### Apple Foundation Models API limitations
 
@@ -72,6 +72,6 @@ Apple's public iOS 26 Foundation Models API does not expose hidden reasoning, a 
 
 ## Provenance, schema migrations, and cross-repo sync
 
-- **Runtime provenance:** Every `SmsOperationConfiguration` records `model_identity_kind: "system_managed_runtime"`, `model_file_sha256: null`, `wire_transport: "apple_fm_guided_flat"`, `grammar_enabled: false`, `grammar_sha256: null`, OS/runtime version, and SHA-256 digests verified from `release-manifest.json` (`SmsContractAssets.verify()`).
+- **Runtime provenance:** Every `SmsOperationConfiguration` records `model_identity_kind: "system_managed_runtime"`, `model_file_sha256: null`, `wire_transport: "apple_fm_guided_flat"`, `grammar_enabled: false`, `grammar_sha256: null`, `strict_span_coordinates` (`false` by default), OS/runtime version, and SHA-256 digests verified from `release-manifest.json` (`SmsContractAssets.verify()`).
 - **Schema migrations:** Consecutive lightweight migrations across `PocketFinancerSchemaV1`..`V7` preserve existing stores without fabricating missing historical audit fields. Pre-V5 transactions receive an idempotent `SmsLegacyTransactionSnapshot` and revision `0` (`legacy_current_state_original_history_unknown`).
 - **Cross-repo contract sync:** `pocket-financer-intelligence/scripts/sync_native_assets.py --target ios` syncs `release-manifest.json` (19 total cross-platform artifacts), the 17 iOS-bundled assets under `PocketFinancer/Resources/SmsProcessing/`, and the 54 golden vectors in `PocketFinancerTests/Fixtures/prefilter-vectors.json`. [`pocket-financer-android`](https://github.com/pocket-financer/pocket-financer-android) consumes the Android target of the same release manifest.

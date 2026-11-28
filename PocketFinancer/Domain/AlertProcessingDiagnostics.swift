@@ -276,10 +276,19 @@ enum AlertProcessingDiagnostics {
                 title: "Date was invalid",
                 detail: "The grounded date text could not be parsed safely."
             )
-        case "extractor_evidence_invalid", "extractor_evidence_out_of_bounds", "extractor_evidence_mismatch":
+        case "extractor_evidence_invalid", "extractor_evidence_mismatch":
             .init(
                 title: "Source evidence mismatch",
-                detail: "An extracted span did not match exact Unicode-scalar substrings in the source message."
+                detail:
+                    "An extracted span did not match exact verbatim text in the source message "
+                    + "(or exact scalar coordinates when strict checking is enabled)."
+            )
+        case "extractor_evidence_out_of_bounds":
+            .init(
+                title: "Source evidence out of bounds",
+                detail:
+                    "An extracted span's Unicode-scalar coordinates fell outside the source message "
+                    + "under strict coordinate checking."
             )
         case "extractor_malformed_json", "extractor_duplicate_json_key", "extractor_extra_content",
             "extractor_output_not_object":

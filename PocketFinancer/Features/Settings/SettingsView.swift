@@ -5,14 +5,14 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(AppPreferenceKey.completedOnboarding) private var completedOnboarding = true
+    @AppStorage(ExtractionValidationSettings.strictSpanCoordinatesKey)
+    private var strictSpanCoordinates = ExtractionValidationSettings.defaultStrictSpanCoordinates
     @PrimaryCurrencyState private var primaryCurrencyState
     @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
     @Query private var alerts: [InboxAlert]
     @State private var retrying = false
-    @State private var testingModel = false
     @State private var showingEraseConfirmation = false
     @State private var resultMessage: String?
-    @State private var selfTestReport: ModelSelfTestResult?
 
     private var diagnostics: StorageDiagnostic {
         StorageDiagnostic(
@@ -67,16 +67,15 @@ struct SettingsView: View {
                     CurrentModelStatusView()
                         .padding(.vertical, 6)
 
-                    Button {
-                        Task { await runModelSelfTest() }
-                    } label: {
-                        Label(
-                            testingModel ? "Testing Apple Model…" : "Run Synthetic Model Test",
-                            systemImage: "apple.intelligence"
-                        )
-                    }
-                    .disabled(testingModel)
-                    .accessibilityIdentifier("model-self-test")
+                    Toggle("Strict span coordinate check", isOn: $strictSpanCoordinates)
+                        .accessibilityIdentifier("settings-strict-span-coordinates")
+
+                    Text(
+                        "When off, extracted evidence text is verified verbatim in the message "
+                            + "without requiring exact model offsets. Changes apply to new and retried alerts."
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
                     Button {
                         Task { await retrySavedAlerts() }
@@ -170,9 +169,6 @@ struct SettingsView: View {
             } message: {
                 Text(resultMessage ?? "")
             }
-            .sheet(item: $selfTestReport) { report in
-                ModelSelfTestReportView(report: report)
-            }
         }
     }
 
@@ -220,12 +216,6 @@ struct SettingsView: View {
             parts.append("\(after.needsReview) still \(verb) review.")
         }
         return parts.joined(separator: " ")
-    }
-
-    private func runModelSelfTest() async {
-        testingModel = true
-        defer { testingModel = false }
-        selfTestReport = await ModelSelfTestService.run()
     }
 
     private func eraseAll() {

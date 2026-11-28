@@ -288,104 +288,30 @@ final class DiagnosticsAndRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testModelSelfTestPassesAndFailsClosedAcrossExtractorOutcomes() async throws {
-        let receivedAt = Date(timeIntervalSince1970: 1_785_955_200.125)
-        let validOutput = try selfTestPostedOutput()
+    func testExtractionValidationSettingsDefaultsSetAndReset() {
+        let suiteName = "PocketFinancerTests.ExtractionValidation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let passed = await ModelSelfTestService.run(
-            extractor: FixedSmsExtractor(rawOutput: validOutput),
-            extractorEligibilityOverride: true,
-            receivedAt: receivedAt
-        )
-        XCTAssertTrue(passed.passed)
-        XCTAssertEqual(passed.outcome, .passed)
-        XCTAssertEqual(passed.contractVersion, "pocketfinancer.sms-extractor-input/1")
-        XCTAssertEqual(passed.generationMode, "DIRECT_NON_THINKING")
-        XCTAssertEqual(passed.outputCompletion, "complete")
-        XCTAssertEqual(passed.syntheticBody, ModelSelfTestService.syntheticBody)
-        XCTAssertEqual(passed.syntheticSender, ModelSelfTestService.syntheticSender)
-        XCTAssertEqual(passed.receivedAt, receivedAt)
-        XCTAssertEqual(passed.settlement, "retained_for_review")
-        XCTAssertNil(passed.failure)
-        XCTAssertNotNil(passed.analysisJSON)
-        XCTAssertTrue(passed.exactRequest.contains("sms-extractor-input/1"))
-        XCTAssertTrue(passed.exactOutput?.contains(#""decision":"posted""#) == true)
-        XCTAssertGreaterThanOrEqual(passed.completedAt, passed.startedAt)
-        XCTAssertGreaterThanOrEqual(passed.elapsed, 0)
-        XCTAssertEqual(passed.apiLimitations, ModelSelfTestService.apiLimitations)
-        XCTAssertTrue(passed.apiLimitations.contains { $0.metric.localizedCaseInsensitiveContains("token") })
-        XCTAssertTrue(passed.apiLimitations.contains { $0.metric.localizedCaseInsensitiveContains("reasoning") })
+        XCTAssertFalse(ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(in: defaults))
 
-        let unavailable = await ModelSelfTestService.run(
-            extractor: ThrowingSmsExtractor(error: TransactionParserError.modelUnavailable(.modelNotReady)),
-            extractorEligibilityOverride: true,
-            receivedAt: TestFixtures.receivedAt
-        )
-        XCTAssertFalse(unavailable.passed)
-        XCTAssertEqual(unavailable.outcome, .failed)
-        XCTAssertEqual(unavailable.settlement, "retained_for_review")
-        XCTAssertEqual(unavailable.outputCompletion, "failed")
-        XCTAssertNil(unavailable.exactOutput)
-        XCTAssertEqual(unavailable.failure?.safeCode, "model_modelNotReady")
-        XCTAssertEqual(unavailable.failure?.isRetryable, true)
-        XCTAssertTrue(unavailable.summary.localizedCaseInsensitiveContains("did not produce"))
+        ExtractionValidationSettings.setStrictSpanCoordinates(true, in: defaults)
+        XCTAssertTrue(ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(in: defaults))
 
-        let ineligible = await ModelSelfTestService.run(
-            extractor: FixedSmsExtractor(rawOutput: validOutput),
-            extractorEligibilityOverride: false,
-            receivedAt: TestFixtures.receivedAt
-        )
-        XCTAssertFalse(ineligible.passed)
-        XCTAssertEqual(ineligible.settlement, "retained_for_review")
-        XCTAssertEqual(ineligible.failure?.safeCode, "runtime_unavailable")
+        ExtractionValidationSettings.setStrictSpanCoordinates(false, in: defaults)
+        XCTAssertFalse(ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(in: defaults))
 
-        let mismatchedEvidence = await ModelSelfTestService.run(
-            extractor: FixedSmsExtractor(
-                rawOutput: validOutput.replacingOccurrences(of: #""text":"XXXXXX0000""#, with: #""text":"XX9999""#)
-            ),
-            extractorEligibilityOverride: true,
-            receivedAt: TestFixtures.receivedAt
-        )
-        XCTAssertFalse(mismatchedEvidence.passed)
-        XCTAssertEqual(mismatchedEvidence.failure?.safeCode, "extractor_evidence_mismatch")
-        XCTAssertEqual(mismatchedEvidence.failure?.isRetryable, false)
+        ExtractionValidationSettings.setStrictSpanCoordinates(true, in: defaults)
+        ExtractionValidationSettings.reset(in: defaults)
+        XCTAssertFalse(ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(in: defaults))
 
-        let invalidReference = await ModelSelfTestService.run(
-            extractor: FixedSmsExtractor(
-                rawOutput: validOutput.replacingOccurrences(
-                    of: #""reference":"XXXXXX0000""#,
-                    with: #""reference":"XX9999""#
-                )
-            ),
-            extractorEligibilityOverride: true,
-            receivedAt: TestFixtures.receivedAt
-        )
-        XCTAssertFalse(invalidReference.passed)
-        XCTAssertEqual(invalidReference.failure?.safeCode, "extractor_account_reference_invalid")
-        XCTAssertEqual(invalidReference.failure?.isRetryable, false)
+        let evidenceMismatch = AlertProcessingDiagnostics.presentation(for: "extractor_evidence_mismatch")
+        XCTAssertEqual(evidenceMismatch.title, "Source evidence mismatch")
+        XCTAssertTrue(evidenceMismatch.detail.contains("strict checking is enabled"))
 
-        let nonTransaction = await ModelSelfTestService.run(
-            extractor: FixedSmsExtractor(rawOutput: #"{"decision":"none"}"#),
-            extractorEligibilityOverride: true,
-            receivedAt: TestFixtures.receivedAt
-        )
-        XCTAssertFalse(nonTransaction.passed)
-        XCTAssertEqual(nonTransaction.settlement, "discarded")
-        XCTAssertEqual(nonTransaction.failure?.safeCode, "extractor_none")
-    }
-
-    private func selfTestPostedOutput() throws -> String {
-        try TestFixtures.strictPostedOutput(
-            for: ModelSelfTestService.syntheticBody,
-            amountText: "INR 500.00",
-            amountValue: "500.00",
-            currency: "INR",
-            direction: "debit",
-            directionText: "paid",
-            accountReference: "XXXXXX0000",
-            accountText: "XXXXXX0000",
-            counterpartyText: "Demo Store"
-        )
+        let outOfBounds = AlertProcessingDiagnostics.presentation(for: "extractor_evidence_out_of_bounds")
+        XCTAssertEqual(outOfBounds.title, "Source evidence out of bounds")
+        XCTAssertTrue(outOfBounds.detail.contains("strict coordinate checking"))
     }
 
     private func localeSupportProbes(currentSupported: Bool) -> [ModelLocaleSupportProbe] {

@@ -92,6 +92,8 @@ final class SmsContractAndConfigTests: XCTestCase {
     }
 
     func testSnapshotFactoryProducesVerifiableAutomaticFlatGuidedConfiguration() throws {
+        let restoreStrict = TestFixtures.useStrictSpanCoordinates(nil)
+        defer { restoreStrict() }
         let database = try TestFixtures.makeInMemoryDatabase()
         let context = database.container.mainContext
         let alert = TestFixtures.makeAlert()
@@ -115,6 +117,7 @@ final class SmsContractAndConfigTests: XCTestCase {
         XCTAssertEqual(snapshot.configuration.extractor.wireTransport, "apple_fm_guided_flat")
         XCTAssertFalse(snapshot.configuration.extractor.grammarEnabled)
         XCTAssertNil(snapshot.configuration.extractor.grammarSHA256)
+        XCTAssertFalse(snapshot.configuration.extractor.strictSpanCoordinates)
         XCTAssertEqual(snapshot.configuration.persistencePolicy.rolloutMode, "automatic")
 
         let document = try XCTUnwrap(
@@ -125,7 +128,48 @@ final class SmsContractAndConfigTests: XCTestCase {
         XCTAssertTrue(extractor["ineligibility_reason"] is NSNull)
         XCTAssertTrue(extractor["model_file_sha256"] is NSNull)
         XCTAssertTrue(extractor["grammar_sha256"] is NSNull)
+        XCTAssertEqual(extractor["strict_span_coordinates"] as? Bool, false)
         XCTAssertEqual(document["config_hash"] as? String, snapshot.configurationHash)
+
+        let strictSnapshot = try SmsOperationSnapshotFactory(context: context).create(
+            sourceAlertID: alert.id,
+            trigger: "manual",
+            primaryCurrency: "INR",
+            enabledProfiles: ["core-en", "india"],
+            strictSpanCoordinates: true,
+            extractorEligibilityOverride: true,
+            now: TestFixtures.receivedAt
+        )
+        XCTAssertTrue(SmsProcessingJSON.configurationMatches(strictSnapshot))
+        XCTAssertTrue(strictSnapshot.configuration.extractor.strictSpanCoordinates)
+        let strictDoc = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(strictSnapshot.configurationJSON.utf8)) as? [String: Any]
+        )
+        let strictExtractor = try XCTUnwrap(strictDoc["extractor"] as? [String: Any])
+        XCTAssertEqual(strictExtractor["strict_span_coordinates"] as? Bool, true)
+
+        func rehashedMatch(mutatingExtractor: (inout [String: Any]) -> Void) throws -> Bool {
+            var payload = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(snapshot.configurationJSON.utf8)) as? [String: Any]
+            )
+            payload.removeValue(forKey: "config_hash")
+            var mutatedExtractor = try XCTUnwrap(payload["extractor"] as? [String: Any])
+            mutatingExtractor(&mutatedExtractor)
+            payload["extractor"] = mutatedExtractor
+            let canonicalPayload = try SmsProcessingJSON.canonical(payload)
+            let hash = CanonicalJSON.sha256(canonicalPayload)
+            payload["config_hash"] = hash
+            let fullJSON = try SmsProcessingJSON.canonical(payload)
+            return SmsProcessingJSON.configurationMatches(
+                configurationJSON: fullJSON,
+                configurationHash: hash
+            )
+        }
+
+        XCTAssertTrue(try rehashedMatch { $0.removeValue(forKey: "strict_span_coordinates") })
+        XCTAssertFalse(try rehashedMatch { $0["strict_span_coordinates"] = 1 })
+        XCTAssertFalse(try rehashedMatch { $0["strict_span_coordinates"] = "true" })
+        XCTAssertFalse(try rehashedMatch { $0["strict_span_coordinates"] = NSNull() })
 
         XCTAssertFalse(
             SmsProcessingJSON.configurationMatches(

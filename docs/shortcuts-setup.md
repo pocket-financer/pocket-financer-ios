@@ -5,7 +5,7 @@ Pocket Financer cannot create, read, or modify personal Shortcuts automations. T
 ## Before starting
 
 1. Install the latest Pocket Financer build and open it once so iOS indexes `Import Transaction Alert`.
-2. Complete onboarding, confirm your primary currency, and run **Settings → Run Synthetic Model Test**.
+2. Complete onboarding and confirm your primary currency.
 3. Use only a freshly written synthetic test alert. Never put a real bank SMS in a screenshot, issue, or repository.
 
 ## Step 1: First proof (`debited`)

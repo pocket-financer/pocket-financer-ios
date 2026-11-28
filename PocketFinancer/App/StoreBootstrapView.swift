@@ -79,6 +79,7 @@ struct StoreBootstrapView: View {
             guard ProcessInfo.processInfo.arguments.contains("--ui-testing-reset") else { return }
             UserDefaults.standard.set(false, forKey: AppPreferenceKey.completedOnboarding)
             PrimaryCurrencySettings.reset()
+            ExtractionValidationSettings.reset()
             try? LocalDataService(context: database.container.mainContext).eraseAll()
         #endif
     }

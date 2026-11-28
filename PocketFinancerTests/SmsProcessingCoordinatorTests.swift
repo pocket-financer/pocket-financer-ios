@@ -665,4 +665,99 @@ final class SmsProcessingCoordinatorTests: XCTestCase {
         let review = try XCTUnwrap(verification.fetch(FetchDescriptor<SmsReviewCase>()).first)
         XCTAssertEqual(review.state, .rejected)
     }
+
+    func testCoordinatorHonorsSnapshotStrictSpanCoordinatesSetting() async throws {
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+        let account = Account(name: "HDFC Checking", bank: "HDFC", kind: .account, suffix: "1234")
+        context.insert(account)
+        let body = "INR 500.00 debited from a/c XX1234 at Demo Store."
+        let relaxedAlert = TestFixtures.makeAlert(body: body)
+        let strictAlert = TestFixtures.makeAlert(body: body)
+        context.insert(relaxedAlert)
+        context.insert(strictAlert)
+        try context.save()
+
+        let shiftedOutput = """
+            {"account":{"evidence":{"end_scalar":-1,"start_scalar":-1,"text":"XX1234"},"reference":"XX1234"},"amount":{"currency":"INR","evidence":{"end_scalar":99,"start_scalar":88,"text":"INR 500.00"},"value":"500.00"},"counterparty":{"evidence":{"end_scalar":1,"start_scalar":0,"text":"Demo Store"},"value":"Demo Store"},"decision":"posted","direction":{"evidence":{"end_scalar":7,"start_scalar":0,"text":"debited"},"value":"debit"}}
+            """
+        let store = SmsProcessingStore.shared(for: database.container)
+        let coordinator = SmsProcessingCoordinator(
+            store: store,
+            extractor: FixedSmsExtractor(rawOutput: shiftedOutput),
+            accountResolver: { _ in .unique(accountID: account.id) }
+        )
+
+        let relaxedSnapshot = try TestFixtures.makeSnapshot(
+            context: context,
+            alert: relaxedAlert,
+            strictSpanCoordinates: false
+        )
+        let relaxedOutcome = await coordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: relaxedAlert.id,
+                admissionReceiptID: relaxedAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: relaxedSnapshot
+        )
+        guard case .persisted = relaxedOutcome else {
+            return XCTFail("Expected relaxed span mode to auto-save, got \(relaxedOutcome)")
+        }
+
+        let strictSnapshot = try TestFixtures.makeSnapshot(
+            context: context,
+            alert: strictAlert,
+            strictSpanCoordinates: true
+        )
+        let strictOutcome = await coordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: strictAlert.id,
+                admissionReceiptID: strictAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: strictSnapshot
+        )
+        guard case .retainedForReview(_, let strictReviewID, let reasons) = strictOutcome else {
+            return XCTFail("Expected strict span mode to retain for review, got \(strictOutcome)")
+        }
+        XCTAssertEqual(reasons, ["extractor_evidence_out_of_bounds"])
+        let details = try await store.loadReviewDetails(reviewCaseID: strictReviewID)
+        XCTAssertTrue(details.retainedEvidence.slmFields.isEmpty)
+
+        // Relaxed collectGroundedFields recovers shifted valid fields when a later field fails.
+        let partialBody = "INR 500.00 processed on XX1234 at Demo Store."
+        let partialAlert = TestFixtures.makeAlert(body: partialBody)
+        context.insert(partialAlert)
+        try context.save()
+        let partialShiftedOutput = """
+            {"account":{"evidence":{"end_scalar":-1,"start_scalar":-1,"text":"XX1234"},"reference":"XX1234"},"amount":{"currency":"INR","evidence":{"end_scalar":99,"start_scalar":88,"text":"INR 500.00"},"value":"500.00"},"counterparty":null,"decision":"posted","direction":{"evidence":{"end_scalar":0,"start_scalar":0,"text":"processed"},"value":"debit"}}
+            """
+        let partialCoordinator = SmsProcessingCoordinator(
+            store: store,
+            extractor: FixedSmsExtractor(rawOutput: partialShiftedOutput),
+            accountResolver: { _ in .unresolved }
+        )
+        let partialSnapshot = try TestFixtures.makeSnapshot(
+            context: context,
+            alert: partialAlert,
+            strictSpanCoordinates: false
+        )
+        let partialOutcome = await partialCoordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: partialAlert.id,
+                admissionReceiptID: partialAlert.id,
+                sourceDigest: CanonicalJSON.sha256(partialBody)
+            ),
+            operation: partialSnapshot
+        )
+        guard case .retainedForReview(_, let partialReviewID, let partialReasons) = partialOutcome else {
+            return XCTFail("Expected partial validation failure review, got \(partialOutcome)")
+        }
+        XCTAssertEqual(partialReasons, ["extractor_direction_invalid"])
+        let partialDetails = try await store.loadReviewDetails(reviewCaseID: partialReviewID)
+        XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.amount]?.normalizedAmount?.minorUnits, 50_000)
+        XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.account]?.normalizedAccount, "1234")
+        XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.direction]?.validationState, .groundedOnly)
+    }
 }

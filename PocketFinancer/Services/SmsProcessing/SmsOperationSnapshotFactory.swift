@@ -24,6 +24,7 @@ struct SmsOperationSnapshotFactory {
         trigger: String,
         primaryCurrency: String,
         enabledProfiles: [String],
+        strictSpanCoordinates: Bool = ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(),
         extractorEligibilityOverride: Bool? = nil,
         now: Date = .now
     ) throws -> SmsOperationSnapshot {
@@ -71,6 +72,7 @@ struct SmsOperationSnapshotFactory {
             admissionAt: alert.createdAt,
             timezoneID: TimeZone.current.identifier,
             binding: binding,
+            strictSpanCoordinates: strictSpanCoordinates,
             extractorEligible: eligible,
             createdAt: now
         )
@@ -223,6 +225,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
         let promptSHA256: String
         let grammarSHA256: String? = nil
         let grammarEnabled = false
+        let strictSpanCoordinates: Bool
         let validationProfileSHA256: String
         let promptVersion = "pocketfinancer.extractor-prompt/1"
         let validationProfile = "pocketfinancer.extractor-validation-profile/1"
@@ -246,6 +249,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
             case promptSHA256 = "prompt_sha256"
             case grammarSHA256 = "grammar_sha256"
             case grammarEnabled = "grammar_enabled"
+            case strictSpanCoordinates = "strict_span_coordinates"
             case validationProfileSHA256 = "validation_profile_sha256"
             case promptVersion = "prompt_version"
             case validationProfile = "validation_profile"
@@ -279,6 +283,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
             try container.encode(promptSHA256, forKey: .promptSHA256)
             try container.encodeNil(forKey: .grammarSHA256)
             try container.encode(grammarEnabled, forKey: .grammarEnabled)
+            try container.encode(strictSpanCoordinates, forKey: .strictSpanCoordinates)
             try container.encode(validationProfileSHA256, forKey: .validationProfileSHA256)
             try container.encode(promptVersion, forKey: .promptVersion)
             try container.encode(validationProfile, forKey: .validationProfile)
@@ -313,6 +318,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
         admissionAt: Date,
         timezoneID: String,
         binding: SmsContractBundle,
+        strictSpanCoordinates: Bool = false,
         extractorEligible: Bool,
         createdAt: Date
     ) throws {
@@ -350,6 +356,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
             runtimeVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             promptSHA256: try binding.sha256(forRelativePath: "prompts/apple-fm-sms-extractor.txt"),
+            strictSpanCoordinates: strictSpanCoordinates,
             validationProfileSHA256: try binding.sha256(
                 forRelativePath: "profiles/extractor-validation.json"
             )

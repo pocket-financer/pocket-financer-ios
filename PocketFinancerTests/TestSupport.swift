@@ -91,6 +91,7 @@ enum TestFixtures {
         trigger: String = "test",
         primaryCurrency: String = "INR",
         enabledProfiles: [String] = ["core-en", "india"],
+        strictSpanCoordinates: Bool = ExtractionValidationSettings.isStrictSpanCoordinatesEnabled(),
         extractorEligibilityOverride: Bool? = true,
         now: Date = receivedAt
     ) throws -> SmsOperationSnapshot {
@@ -99,9 +100,25 @@ enum TestFixtures {
             trigger: trigger,
             primaryCurrency: primaryCurrency,
             enabledProfiles: enabledProfiles,
+            strictSpanCoordinates: strictSpanCoordinates,
             extractorEligibilityOverride: extractorEligibilityOverride,
             now: now
         )
+    }
+
+    static func useStrictSpanCoordinates(_ enabled: Bool?) -> () -> Void {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: ExtractionValidationSettings.strictSpanCoordinatesKey)
+        ExtractionValidationSettings.reset(in: defaults)
+        if let enabled {
+            ExtractionValidationSettings.setStrictSpanCoordinates(enabled, in: defaults)
+        }
+        return {
+            ExtractionValidationSettings.reset(in: defaults)
+            if let previous {
+                defaults.set(previous, forKey: ExtractionValidationSettings.strictSpanCoordinatesKey)
+            }
+        }
     }
 
     static func usePrimaryCurrency(_ code: String?) -> () -> Void {

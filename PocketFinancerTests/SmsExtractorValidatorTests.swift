@@ -606,6 +606,193 @@ final class SmsExtractorValidatorTests: XCTestCase {
         )
     }
 
+    func testRelaxedSpanCoordinatesRecoverOffsetsAndRejectMissingOrHallucinatedText() throws {
+        let validator = SmsExtractorValidator()
+        let source = "Alert \u{1F4B3}: INR 1,250.00 debited from XX1234 at Demo Store."
+
+        let offByOneRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "1250.00",
+                amountSpan: Self.scalarSpan(start: 10, end: 22, text: "INR 1,250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 900, end: 907, text: "debited"),
+                accountReference: "XX1234",
+                accountSpan: Self.scalarSpan(start: -2, end: -1, text: "XX1234"),
+                counterpartyValue: "Demo Store",
+                counterpartySpan: Self.scalarSpan(start: 0, end: 5, text: "Demo Store")
+            )
+        )
+        let relaxed = try validator.validate(
+            rawOutput: offByOneRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        let tx = try XCTUnwrap(relaxed.transaction)
+        XCTAssertEqual(tx.minorUnits, 125_000)
+        XCTAssertEqual(
+            tx.amountSpan,
+            try UnicodeScalarSpan(source: source, startScalar: 9, endScalar: 21, text: "INR 1,250.00")
+        )
+        XCTAssertEqual(
+            tx.directionSpan,
+            try UnicodeScalarSpan(source: source, startScalar: 22, endScalar: 29, text: "debited")
+        )
+        XCTAssertEqual(
+            tx.accountSpan,
+            try UnicodeScalarSpan(source: source, startScalar: 35, endScalar: 41, text: "XX1234")
+        )
+        XCTAssertEqual(
+            tx.counterpartySpan,
+            try UnicodeScalarSpan(source: source, startScalar: 45, endScalar: 55, text: "Demo Store")
+        )
+
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: offByOneRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+
+        XCTAssertNoThrow(
+            try UnicodeScalarSpan(
+                source: source,
+                startScalar: 9,
+                endScalar: 21,
+                text: "INR 1,250.00"
+            )
+        )
+        XCTAssertThrowsError(
+            try UnicodeScalarSpan(source: source, startScalar: 10, endScalar: 22, text: "INR 1,250.00")
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+
+        let repeated = "XX1234 paid XX1234"
+        let nearestSecond = try UnicodeScalarSpan(
+            source: repeated,
+            startScalar: 10,
+            endScalar: 16,
+            text: "XX1234",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(
+            nearestSecond,
+            try UnicodeScalarSpan(source: repeated, startScalar: 12, endScalar: 18, text: "XX1234")
+        )
+
+        // Equidistant hint (|0 - 6| == 6 and |12 - 6| == 6) breaks tie to smaller startScalar.
+        let tieBreak = try UnicodeScalarSpan(
+            source: repeated,
+            startScalar: 6,
+            endScalar: 10,
+            text: "XX1234",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(
+            tieBreak,
+            try UnicodeScalarSpan(source: repeated, startScalar: 0, endScalar: 6, text: "XX1234")
+        )
+
+        let negativeHint = try UnicodeScalarSpan(
+            source: repeated,
+            startScalar: -1,
+            endScalar: -1,
+            text: "XX1234",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(
+            negativeHint,
+            try UnicodeScalarSpan(source: repeated, startScalar: 0, endScalar: 6, text: "XX1234")
+        )
+
+        // Overlapping occurrences scan by advancing 1 scalar at a time.
+        let overlapping = try UnicodeScalarSpan(
+            source: "aaaa",
+            startScalar: 2,
+            endScalar: 3,
+            text: "aa",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(overlapping, try UnicodeScalarSpan(source: "aaaa", startScalar: 2, endScalar: 4, text: "aa"))
+
+        // Case sensitivity and hallucinated/empty evidence rejection.
+        let wrongCaseRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "1250.00",
+                amountSpan: Self.scalarSpan(start: 9, end: 21, text: "inr 1,250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 22, end: 29, text: "debited"),
+                accountReference: "XX1234",
+                accountSpan: Self.scalarSpan(start: 35, end: 41, text: "XX1234")
+            )
+        )
+        XCTAssertThrowsError(
+            try validator.validate(rawOutput: wrongCaseRaw, source: source, primaryCurrency: "INR")
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+
+        let emptyTextRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "1250.00",
+                amountSpan: Self.scalarSpan(start: 0, end: 0, text: ""),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 22, end: 29, text: "debited"),
+                accountReference: "XX1234",
+                accountSpan: Self.scalarSpan(start: 35, end: 41, text: "XX1234")
+            )
+        )
+        XCTAssertThrowsError(
+            try validator.validate(rawOutput: emptyTextRaw, source: source, primaryCurrency: "INR")
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: emptyTextRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceOutOfBounds)
+        }
+
+        // collectGroundedFields recovers valid fields with shifted coords only when relaxed.
+        let partialShiftedRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "1250.00",
+                amountSpan: Self.scalarSpan(start: -1, end: -1, text: "INR 1,250.00"),
+                directionValue: "credit",
+                directionSpan: Self.scalarSpan(start: 99, end: 106, text: "debited"),
+                accountReference: "XX1234",
+                accountSpan: Self.scalarSpan(start: 0, end: 6, text: "XX1234")
+            )
+        )
+        let relaxedPartial = validator.collectGroundedFields(
+            rawOutput: partialShiftedRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(Set(relaxedPartial.map(\.field)), [.amount, .direction, .account])
+        XCTAssertEqual(
+            relaxedPartial.first { $0.field == .amount }?.sourceSpan,
+            try UnicodeScalarSpan(source: source, startScalar: 9, endScalar: 21, text: "INR 1,250.00")
+        )
+        XCTAssertTrue(
+            validator.collectGroundedFields(
+                rawOutput: partialShiftedRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            ).isEmpty
+        )
+    }
+
     private static func scalarSpan(start: Int, end: Int, text: String) -> [String: Any] {
         ["start_scalar": start, "end_scalar": end, "text": text]
     }

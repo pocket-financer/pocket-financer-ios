@@ -1203,6 +1203,144 @@ final class AlertIngestionServiceTests: XCTestCase {
         }
     }
 
+    func testStrictSpanCoordinatesSettingSnapshotsAdmissionAndRetryModes() async throws {
+        let restoreCurrency = TestFixtures.usePrimaryCurrency("INR")
+        defer { restoreCurrency() }
+        let restoreStrict = TestFixtures.useStrictSpanCoordinates(nil)
+        defer { restoreStrict() }
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+        let account = Account(name: "HDFC Checking", bank: "HDFC Bank", kind: .account, suffix: "0000")
+        context.insert(account)
+        context.insert(
+            SmsAccountAlias(
+                accountID: account.id,
+                normalizedAliasHash: CanonicalJSON.sha256("suffix:0000"),
+                aliasKind: "suffix",
+                matchingScope: "owned_account_v1",
+                confirmedByUser: true
+            )
+        )
+        try context.save()
+
+        struct ShiftedExtractor: FoundationSmsExtracting {
+            func extract(requestJSON: String) async throws -> DirectSelectorResponse {
+                let rawOutput = """
+                    {"account":{"evidence":{"end_scalar":-1,"start_scalar":-1,"text":"**0000"},"reference":"**0000"},"amount":{"currency":"INR","evidence":{"end_scalar":999,"start_scalar":990,"text":"INR 500.00"},"value":"500.00"},"counterparty":{"evidence":{"end_scalar":1,"start_scalar":0,"text":"Demo Store"},"value":"Demo Store"},"decision":"posted","direction":{"evidence":{"end_scalar":5,"start_scalar":0,"text":"debited"},"value":"debit"}}
+                    """
+                return DirectSelectorResponse(
+                    rawOutput: rawOutput,
+                    runtimeProfileJSON: SmsFlatExtractionProjector.runtimeProfileJSON,
+                    requestJSON: requestJSON,
+                    completion: "complete"
+                )
+            }
+        }
+
+        let service = AlertIngestionService(
+            context: context,
+            smsExtractor: ShiftedExtractor(),
+            extractorEligibilityOverride: true
+        )
+
+        // Default is OFF -> shifted coordinates succeed and persist.
+        let relaxedBody = "INR 500.00 was debited from account **0000 at Demo Store."
+        let relaxedReceipt = try await service.ingest(
+            body: relaxedBody,
+            sender: "AX-HDFCBK",
+            receivedAt: TestFixtures.receivedAt,
+            sourceApplication: "Messages",
+            origin: .shortcut
+        )
+        XCTAssertEqual(relaxedReceipt.disposition, .imported)
+
+        // Enable strict mode -> new ingestion fails with out-of-bounds.
+        ExtractionValidationSettings.setStrictSpanCoordinates(true)
+        let strictBody = "INR 500.00 was debited from account **0000 at Demo Store."
+        let strictReceipt = try await service.ingest(
+            body: strictBody,
+            sender: "AX-HDFCBK",
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(400),
+            sourceApplication: "Messages",
+            origin: .shortcut
+        )
+        XCTAssertEqual(strictReceipt.disposition, .needsReview)
+        let strictAlertID = strictReceipt.alertID
+        let strictAlert = try XCTUnwrap(
+            context.fetch(FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == strictAlertID })).first
+        )
+        XCTAssertEqual(strictAlert.lastErrorCode, "extractor_evidence_out_of_bounds")
+        let parentOp = try XCTUnwrap(
+            context.fetch(
+                FetchDescriptor<SmsProcessingOperation>(predicate: #Predicate { $0.sourceAlertID == strictAlertID })
+            ).first
+        )
+
+        // Turn strict mode OFF, then retry "original" -> preserves parent strict=true.
+        ExtractionValidationSettings.setStrictSpanCoordinates(false)
+        let originalRetry = try await service.retry(
+            alertID: strictAlertID,
+            parentOperationID: parentOp.id,
+            configurationMode: "original"
+        )
+        XCTAssertEqual(originalRetry.disposition, .needsReview)
+        XCTAssertEqual(strictAlert.lastErrorCode, "extractor_evidence_out_of_bounds")
+
+        // Retry "current" -> picks up strict=false and imports.
+        let currentRetry = try await service.retry(
+            alertID: strictAlertID,
+            configurationMode: "current"
+        )
+        XCTAssertEqual(currentRetry.disposition, .imported)
+
+        // Legacy snapshot without strict_span_coordinates retried with "original" defaults to strict=true.
+        let legacyAlert = TestFixtures.makeAlert(
+            body: strictBody,
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(800)
+        )
+        context.insert(legacyAlert)
+        try context.save()
+        let legacySnapshot = try SmsOperationSnapshotFactory(context: context).create(
+            sourceAlertID: legacyAlert.id,
+            trigger: "manual",
+            primaryCurrency: "INR",
+            enabledProfiles: ["core-en", "india"],
+            strictSpanCoordinates: true,
+            extractorEligibilityOverride: true
+        )
+        var legacyDoc = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(legacySnapshot.configurationJSON.utf8)) as? [String: Any]
+        )
+        legacyDoc.removeValue(forKey: "config_hash")
+        var legacyExtractor = try XCTUnwrap(legacyDoc["extractor"] as? [String: Any])
+        legacyExtractor.removeValue(forKey: "strict_span_coordinates")
+        legacyDoc["extractor"] = legacyExtractor
+        let legacyPayload = try SmsProcessingJSON.canonical(legacyDoc)
+        let legacyHash = CanonicalJSON.sha256(legacyPayload)
+        legacyDoc["config_hash"] = legacyHash
+        let legacyAlertID = legacyAlert.id
+        let legacyOp = try XCTUnwrap(
+            context.fetch(
+                FetchDescriptor<SmsProcessingOperation>(predicate: #Predicate { $0.sourceAlertID == legacyAlertID })
+            ).first
+        )
+        legacyOp.configurationJSON = try SmsProcessingJSON.canonical(legacyDoc)
+        legacyOp.configurationHash = legacyHash
+        legacyOp.state = .retainedReview
+        legacyOp.settledAt = TestFixtures.receivedAt
+        legacyAlert.status = .needsReview
+        try context.save()
+
+        let legacyOriginalRetry = try await service.retry(
+            alertID: legacyAlertID,
+            parentOperationID: legacyOp.id,
+            configurationMode: "original"
+        )
+        XCTAssertEqual(legacyOriginalRetry.disposition, .needsReview)
+        XCTAssertEqual(legacyAlert.lastErrorCode, "extractor_evidence_out_of_bounds")
+    }
+
     private func enqueueAdmissionFixture(
         _ service: AlertIngestionService,
         receivedAt: Date = TestFixtures.receivedAt

@@ -1590,6 +1590,59 @@ final class SmsProcessingStoreTests: XCTestCase {
         XCTAssertEqual(snapshots.map(\.transactionID), [legacyTx.id])
     }
 
+    @MainActor
+    func testManualReviewAlwaysEnforcesStrictSpanCoordinatesWhenGlobalSettingIsOff() async throws {
+        let restoreStrict = TestFixtures.useStrictSpanCoordinates(false)
+        defer { restoreStrict() }
+        XCTAssertFalse(ExtractionValidationSettings.isStrictSpanCoordinatesEnabled())
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let rawBody = "INR 100 was debited from account **1234 at Demo Cafe."
+        let reviewID = try await seedGroundedReview(
+            database: database,
+            body: rawBody,
+            amountText: "INR 100",
+            amountValue: "100",
+            directionText: "debited",
+            accountReference: "**1234",
+            accountText: "**1234",
+            counterpartyText: "Demo Cafe"
+        )
+        let shiftedSpan = UnicodeScalarSpan(
+            source: "XXINR 100",
+            nsRange: NSRange(location: 2, length: 7)
+        )!
+        XCTAssertEqual(shiftedSpan.text, "INR 100")
+        XCTAssertEqual(shiftedSpan.startScalar, 2)
+
+        let store = SmsProcessingStore.shared(for: database.container)
+        await TestFixtures.assertThrowsErrorAsync {
+            _ = try await store.resolveReview(
+                ReviewCommand(
+                    actionID: UUID(),
+                    reviewCaseID: reviewID,
+                    expectedRevision: 0,
+                    kind: .correct,
+                    corrections: [
+                        SmsFieldCorrection(
+                            field: "amount",
+                            classification: .changedInterpretationAmongCandidates,
+                            previousRevisionID: nil,
+                            candidateID: nil,
+                            evidence: nil,
+                            scalarEvidence: shiftedSpan,
+                            newValue: "10000"
+                        )
+                    ],
+                    retryConfiguration: nil
+                ),
+                now: TestFixtures.receivedAt
+            )
+        } verify: { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+    }
+
     private func makeSpan(in source: String, matching substring: String) throws -> UnicodeScalarSpan {
         let range = try XCTUnwrap(source.range(of: substring))
         let start = source[..<range.lowerBound].unicodeScalars.count

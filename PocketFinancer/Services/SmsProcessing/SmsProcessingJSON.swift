@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 nonisolated enum SmsProcessingJSON {
@@ -253,9 +254,16 @@ nonisolated enum SmsProcessingJSON {
             extractor["model_file_sha256"] is NSNull,
             extractor["wire_transport"] as? String == "apple_fm_guided_flat",
             extractor["grammar_enabled"] as? Bool == false,
-            extractor["grammar_sha256"] is NSNull
+            extractor["grammar_sha256"] is NSNull,
+            isOptionalJSONBoolean(extractor["strict_span_coordinates"])
         else { return false }
         return true
+    }
+
+    private static func isOptionalJSONBoolean(_ raw: Any?) -> Bool {
+        guard let raw else { return true }
+        guard let number = raw as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
     private static func span(_ value: SmsEvidenceSpan) -> [String: Any] {
