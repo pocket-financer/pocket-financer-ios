@@ -310,4 +310,20 @@ final class SmsContractAndConfigTests: XCTestCase {
         XCTAssertEqual(checks.count, 11)
         XCTAssertTrue(checks.allSatisfy { ($0["passed"] as? Bool) == true })
     }
+
+    func testSnapshotFactoryEligibilityHonorsUITestingFlagAndExplicitOverride() {
+        XCTAssertFalse(
+            SmsOperationSnapshotFactory.resolveEligibility(
+                override: nil,
+                arguments: ["--ui-testing-extractor-unavailable"]
+            )
+        )
+        XCTAssertTrue(
+            SmsOperationSnapshotFactory.resolveEligibility(
+                override: true,
+                arguments: ["--ui-testing-extractor-unavailable"]
+            )
+        )
+        XCTAssertFalse(SmsOperationSnapshotFactory.resolveEligibility(override: false, arguments: []))
+    }
 }

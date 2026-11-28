@@ -174,6 +174,7 @@ final class PocketFinancerUITests: XCTestCase {
 
         app.launchArguments = [
             "--ui-testing-reset",
+            "--ui-testing-extractor-unavailable",
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US",
         ]
@@ -234,6 +235,7 @@ final class PocketFinancerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-testing-reset",
+            "--ui-testing-extractor-unavailable",
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US",
         ]
