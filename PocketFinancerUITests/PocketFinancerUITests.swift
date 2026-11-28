@@ -52,18 +52,21 @@ final class PocketFinancerUITests: XCTestCase {
 
         if whyToggle.exists && whyToggle.isHittable {
             whyToggle.tap()
+            _ = processingLink.waitForNonExistence(timeout: 3)
         }
 
-        // Assign fields via quick-choice chips if not already populated by model extraction
+        // Assign required fields via quick-choice chips from deterministic analyzer hints
         for identifier in [
             "review-quick-amount-0",
             "review-quick-direction-0",
             "review-quick-account-0",
         ] {
             let chip = app.buttons[identifier]
-            if scrollToHittable(chip, in: app, maximumSwipes: 4) {
-                chip.tap()
-            }
+            XCTAssertTrue(
+                scrollToHittable(chip, in: app, maximumSwipes: 6),
+                "Expected quick-choice chip \(identifier) to be hittable"
+            )
+            chip.tap()
         }
 
         let confirmButton = app.buttons["review-confirm-transaction"]
@@ -267,16 +270,32 @@ final class PocketFinancerUITests: XCTestCase {
         in app: XCUIApplication,
         maximumSwipes: Int = 6
     ) -> Bool {
-        if waitForHittable(element, timeout: 1.5) {
+        if waitForHittable(element, timeout: 4.0) {
             return true
         }
+        let viewportHeight = app.frame.height
         for _ in 0..<maximumSwipes {
-            app.swipeUp()
-            if waitForHittable(element, timeout: 1.5) {
+            if element.exists && element.frame.height > 0 && element.frame.midY < viewportHeight * 0.25 {
+                scrollContent(in: app, downward: false)
+            } else {
+                scrollContent(in: app, downward: true)
+            }
+            if waitForHittable(element, timeout: 2.5) {
                 return true
             }
         }
         return false
+    }
+
+    @MainActor
+    private func scrollContent(in app: XCUIApplication, downward: Bool) {
+        let start = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: downward ? 0.72 : 0.36)
+        )
+        let end = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: downward ? 0.36 : 0.72)
+        )
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     @MainActor
