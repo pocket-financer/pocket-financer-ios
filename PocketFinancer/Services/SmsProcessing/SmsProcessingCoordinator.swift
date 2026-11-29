@@ -219,6 +219,7 @@ actor SmsProcessingCoordinator {
                 startedAt: startedAt
             )
             let validator = SmsExtractorValidator()
+            let strictSpanCoordinates = operation.configuration.extractor.strictSpanCoordinates
             guard response.completion == "complete" else {
                 try await store.markSelectorInvalid(
                     claim,
@@ -228,7 +229,8 @@ actor SmsProcessingCoordinator {
                     rawOutput: response.rawOutput,
                     source: evidence.body,
                     primaryCurrency: operation.configuration.currencyContext.primaryCurrency,
-                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs
+                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs,
+                    strictSpanCoordinates: strictSpanCoordinates
                 )
                 let outcome = try await retain(
                     &claim,
@@ -252,7 +254,8 @@ actor SmsProcessingCoordinator {
                     rawOutput: response.rawOutput,
                     source: evidence.body,
                     primaryCurrency: operation.configuration.currencyContext.primaryCurrency,
-                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs
+                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs,
+                    strictSpanCoordinates: strictSpanCoordinates
                 )
             } catch let error as SmsExtractorValidationError {
                 try await store.markSelectorInvalid(
@@ -264,7 +267,8 @@ actor SmsProcessingCoordinator {
                     rawOutput: response.rawOutput,
                     source: evidence.body,
                     primaryCurrency: operation.configuration.currencyContext.primaryCurrency,
-                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs
+                    enabledProfiles: operation.configuration.currencyContext.enabledProfileIDs,
+                    strictSpanCoordinates: strictSpanCoordinates
                 )
                 let outcome = try await retain(
                     &claim,

@@ -175,10 +175,22 @@ final class FoundationSmsExtractorTests: XCTestCase {
             try SmsExtractorValidator().validate(
                 rawOutput: outOfBoundsRaw,
                 source: source,
-                primaryCurrency: "INR"
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
             )
         ) { error in
             XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceOutOfBounds)
+        }
+
+        // With default relaxed coordinate checking, the span resolves and fails later on empty value.
+        XCTAssertThrowsError(
+            try SmsExtractorValidator().validate(
+                rawOutput: outOfBoundsRaw,
+                source: source,
+                primaryCurrency: "INR"
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
         }
 
         let invalidValueRaw = try projected(counterpartyStart: 24, counterpartyEnd: 30)

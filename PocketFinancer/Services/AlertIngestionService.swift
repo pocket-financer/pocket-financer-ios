@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import SwiftData
 
@@ -728,6 +729,7 @@ final class AlertIngestionService {
             trigger: trigger,
             primaryCurrency: settings.primaryCurrency,
             enabledProfiles: settings.enabledProfiles,
+            strictSpanCoordinates: settings.strictSpanCoordinates,
             extractorEligibilityOverride: extractorEligibilityOverride
         )
         let claim = try SmsProcessingStore.claimForAdmission(
@@ -774,11 +776,13 @@ final class AlertIngestionService {
         mode: String,
         currentPrimaryCurrency: String,
         context lookupContext: ModelContext
-    ) throws -> (primaryCurrency: String, enabledProfiles: [String]) {
+    ) throws -> (primaryCurrency: String, enabledProfiles: [String], strictSpanCoordinates: Bool) {
+        let currentStrictSpanCoordinates = ExtractionValidationSettings.isStrictSpanCoordinatesEnabled()
         guard mode == "original", let parentOperationID else {
             return (
                 currentPrimaryCurrency,
-                currentPrimaryCurrency == "INR" ? ["core-en", "india"] : ["core-en"]
+                currentPrimaryCurrency == "INR" ? ["core-en", "india"] : ["core-en"],
+                currentStrictSpanCoordinates
             )
         }
         let parentID = parentOperationID
@@ -798,7 +802,17 @@ final class AlertIngestionService {
             !enabledProfiles.isEmpty,
             enabledProfiles.allSatisfy({ ["core-en", "india"].contains($0) })
         else { throw AlertIngestionError.persistenceFailed }
-        return (primaryCurrency, enabledProfiles)
+        let extractor = document["extractor"] as? [String: Any]
+        let strictSpanCoordinates: Bool
+        if let rawStrict = extractor?["strict_span_coordinates"] {
+            guard let number = rawStrict as? NSNumber,
+                CFGetTypeID(number) == CFBooleanGetTypeID()
+            else { throw AlertIngestionError.persistenceFailed }
+            strictSpanCoordinates = number.boolValue
+        } else {
+            strictSpanCoordinates = true
+        }
+        return (primaryCurrency, enabledProfiles, strictSpanCoordinates)
     }
 
     private func originalConfigurationContract(

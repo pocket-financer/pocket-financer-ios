@@ -13,11 +13,56 @@ nonisolated struct UnicodeScalarSpan: Codable, Equatable, Hashable, Sendable {
     }
 
     init(source: String, startScalar: Int, endScalar: Int, text: String) throws {
-        guard startScalar >= 0, endScalar > startScalar else {
-            throw SmsExtractorValidationError.evidenceOutOfBounds
-        }
+        try self.init(
+            source: source,
+            startScalar: startScalar,
+            endScalar: endScalar,
+            text: text,
+            strictCoordinates: true
+        )
+    }
+
+    init(
+        source: String,
+        startScalar: Int,
+        endScalar: Int,
+        text: String,
+        strictCoordinates: Bool
+    ) throws {
         let scalars = source.unicodeScalars
-        guard
+        if strictCoordinates {
+            guard startScalar >= 0, endScalar > startScalar else {
+                throw SmsExtractorValidationError.evidenceOutOfBounds
+            }
+            guard
+                let lower = scalars.index(
+                    scalars.startIndex,
+                    offsetBy: startScalar,
+                    limitedBy: scalars.endIndex
+                ),
+                let upper = scalars.index(
+                    scalars.startIndex,
+                    offsetBy: endScalar,
+                    limitedBy: scalars.endIndex
+                ),
+                lower < upper
+            else {
+                throw SmsExtractorValidationError.evidenceOutOfBounds
+            }
+            let expected = String(scalars[lower..<upper])
+            guard expected == text else { throw SmsExtractorValidationError.evidenceMismatch }
+            self.startScalar = startScalar
+            self.endScalar = endScalar
+            self.text = text
+            return
+        }
+
+        let targetScalars = Array(text.unicodeScalars)
+        guard !targetScalars.isEmpty else {
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        if startScalar >= 0,
+            endScalar > startScalar,
             let lower = scalars.index(
                 scalars.startIndex,
                 offsetBy: startScalar,
@@ -28,14 +73,47 @@ nonisolated struct UnicodeScalarSpan: Codable, Equatable, Hashable, Sendable {
                 offsetBy: endScalar,
                 limitedBy: scalars.endIndex
             ),
-            lower < upper
-        else {
-            throw SmsExtractorValidationError.evidenceOutOfBounds
+            lower < upper,
+            scalars[lower..<upper].elementsEqual(targetScalars)
+        {
+            self.startScalar = startScalar
+            self.endScalar = endScalar
+            self.text = text
+            return
         }
-        let expected = String(scalars[lower..<upper])
-        guard expected == text else { throw SmsExtractorValidationError.evidenceMismatch }
-        self.startScalar = startScalar
-        self.endScalar = endScalar
+
+        let sourceScalars = Array(scalars)
+        guard targetScalars.count <= sourceScalars.count else {
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        var occurrences: [Int] = []
+        let lastPossibleStart = sourceScalars.count - targetScalars.count
+        var index = 0
+        while index <= lastPossibleStart {
+            if sourceScalars[index..<(index + targetScalars.count)].elementsEqual(targetScalars) {
+                occurrences.append(index)
+            }
+            index += 1
+        }
+        guard !occurrences.isEmpty else {
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        let chosenStart: Int
+        if occurrences.count == 1 || startScalar < 0 {
+            chosenStart = occurrences[0]
+        } else {
+            chosenStart =
+                occurrences.min { lhs, rhs in
+                    let lhsDistance = abs(lhs - startScalar)
+                    let rhsDistance = abs(rhs - startScalar)
+                    if lhsDistance != rhsDistance {
+                        return lhsDistance < rhsDistance
+                    }
+                    return lhs < rhs
+                } ?? occurrences[0]
+        }
+        self.startScalar = chosenStart
+        self.endScalar = chosenStart + targetScalars.count
         self.text = text
     }
 

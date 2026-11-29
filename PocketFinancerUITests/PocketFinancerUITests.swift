@@ -137,8 +137,19 @@ final class PocketFinancerUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["Money and locale"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["On-device intelligence"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["model-self-test"].exists)
-        XCTAssertTrue(app.buttons["model-self-test"].isEnabled)
+        let strictToggle = app.switches["settings-strict-span-coordinates"]
+        XCTAssertTrue(strictToggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(strictToggle.value as? String, "0")
+        strictToggle.switches.firstMatch.tap()
+        if strictToggle.value as? String != "1" {
+            strictToggle.tap()
+        }
+        XCTAssertEqual(strictToggle.value as? String, "1")
+        strictToggle.switches.firstMatch.tap()
+        if strictToggle.value as? String != "0" {
+            strictToggle.tap()
+        }
+        XCTAssertEqual(strictToggle.value as? String, "0")
         XCTAssertTrue(reveal(app.staticTexts["Local inbox diagnostics"], in: app))
 
         let eraseButton = app.buttons["erase-all-data"]

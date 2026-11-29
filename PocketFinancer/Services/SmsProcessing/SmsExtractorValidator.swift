@@ -8,7 +8,8 @@ nonisolated struct SmsExtractorValidator {
         rawOutput: String,
         source: String,
         primaryCurrency: String,
-        enabledProfiles: [String] = ["core-en", "india"]
+        enabledProfiles: [String] = ["core-en", "india"],
+        strictSpanCoordinates: Bool = false
     ) throws -> SmsExtractorResult {
         let object = try decodeStrictRootObject(rawOutput)
         guard let rawDecision = object["decision"] as? String else {
@@ -34,11 +35,24 @@ nonisolated struct SmsExtractorValidator {
             object["amount"],
             source: source,
             primaryCurrency: primaryCurrency,
-            enabledProfiles: enabledProfiles
+            enabledProfiles: enabledProfiles,
+            strictSpanCoordinates: strictSpanCoordinates
         )
-        let direction = try direction(object["direction"], source: source)
-        let account = try account(object["account"], source: source)
-        let counterparty = try counterparty(object["counterparty"], source: source)
+        let direction = try direction(
+            object["direction"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
+        let account = try account(
+            object["account"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
+        let counterparty = try counterparty(
+            object["counterparty"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
         return SmsExtractorResult(
             decision: .posted,
             transaction: SmsExtractedTransaction(
@@ -61,7 +75,8 @@ nonisolated struct SmsExtractorValidator {
         rawOutput: String,
         source: String,
         primaryCurrency: String,
-        enabledProfiles: [String] = ["core-en", "india"]
+        enabledProfiles: [String] = ["core-en", "india"],
+        strictSpanCoordinates: Bool = false
     ) -> [SmsReviewPartialField] {
         guard
             let object = try? decodeStrictRootObject(rawOutput),
@@ -73,17 +88,30 @@ nonisolated struct SmsExtractorValidator {
             object["amount"],
             source: source,
             primaryCurrency: primaryCurrency,
-            enabledProfiles: enabledProfiles
+            enabledProfiles: enabledProfiles,
+            strictSpanCoordinates: strictSpanCoordinates
         ) {
             fields.append(partial)
         }
-        if let partial = partialDirection(object["direction"], source: source) {
+        if let partial = partialDirection(
+            object["direction"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        ) {
             fields.append(partial)
         }
-        if let partial = partialAccount(object["account"], source: source) {
+        if let partial = partialAccount(
+            object["account"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        ) {
             fields.append(partial)
         }
-        if let partial = partialCounterparty(object["counterparty"], source: source) {
+        if let partial = partialCounterparty(
+            object["counterparty"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        ) {
             fields.append(partial)
         }
         return fields
@@ -113,7 +141,8 @@ nonisolated struct SmsExtractorValidator {
         _ raw: Any?,
         source: String,
         primaryCurrency: String,
-        enabledProfiles: [String]
+        enabledProfiles: [String],
+        strictSpanCoordinates: Bool
     ) -> SmsReviewPartialField? {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "currency", "evidence"]),
@@ -121,7 +150,11 @@ nonisolated struct SmsExtractorValidator {
             !declared.isEmpty,
             let currency = value["currency"] as? String,
             !currency.isEmpty,
-            let span = try? evidence(value["evidence"], source: source)
+            let span = try? evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
         else { return nil }
 
         let normalized: SmsPartialNormalizedValue? =
@@ -146,12 +179,20 @@ nonisolated struct SmsExtractorValidator {
         )
     }
 
-    private func partialDirection(_ raw: Any?, source: String) -> SmsReviewPartialField? {
+    private func partialDirection(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) -> SmsReviewPartialField? {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "evidence"]),
             let declared = value["value"] as? String,
             !declared.isEmpty,
-            let span = try? evidence(value["evidence"], source: source)
+            let span = try? evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
         else { return nil }
 
         let normalized: SmsPartialNormalizedValue? =
@@ -172,12 +213,20 @@ nonisolated struct SmsExtractorValidator {
         )
     }
 
-    private func partialAccount(_ raw: Any?, source: String) -> SmsReviewPartialField? {
+    private func partialAccount(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) -> SmsReviewPartialField? {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["reference", "evidence"]),
             let declared = value["reference"] as? String,
             !declared.isEmpty,
-            let span = try? evidence(value["evidence"], source: source)
+            let span = try? evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
         else { return nil }
 
         let normalized: SmsPartialNormalizedValue? =
@@ -198,13 +247,21 @@ nonisolated struct SmsExtractorValidator {
         )
     }
 
-    private func partialCounterparty(_ raw: Any?, source: String) -> SmsReviewPartialField? {
+    private func partialCounterparty(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) -> SmsReviewPartialField? {
         guard let raw, !(raw is NSNull) else { return nil }
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "evidence"]),
             let declared = value["value"] as? String,
             !declared.isEmpty,
-            let span = try? evidence(value["evidence"], source: source)
+            let span = try? evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
         else { return nil }
 
         let normalized: SmsPartialNormalizedValue? =
@@ -229,14 +286,19 @@ nonisolated struct SmsExtractorValidator {
         _ raw: Any?,
         source: String,
         primaryCurrency: String,
-        enabledProfiles: [String]
+        enabledProfiles: [String],
+        strictSpanCoordinates: Bool
     ) throws -> (minor: Int64, currency: String, span: UnicodeScalarSpan) {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "currency", "evidence"]),
             let declared = value["value"] as? String,
             let currency = value["currency"] as? String
         else { throw SmsExtractorValidationError.amountInvalid }
-        let span = try evidence(value["evidence"], source: source)
+        let span = try evidence(
+            value["evidence"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
         let validated = try validateNormalizedAmount(
             declared: declared,
             currency: currency,
@@ -322,53 +384,84 @@ nonisolated struct SmsExtractorValidator {
 
     private func direction(
         _ raw: Any?,
-        source: String
+        source: String,
+        strictSpanCoordinates: Bool
     ) throws -> (value: SmsExtractorDirection, span: UnicodeScalarSpan) {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "evidence"]),
             let declared = value["value"] as? String,
             let direction = SmsExtractorDirection(rawValue: declared)
         else { throw SmsExtractorValidationError.directionInvalid }
-        let span = try evidence(value["evidence"], source: source)
+        let span = try evidence(
+            value["evidence"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
         guard SmsExtractorNormalizer.directionGrounded(direction: direction.rawValue, text: span.text) else {
             throw SmsExtractorValidationError.directionInvalid
         }
         return (direction, span)
     }
 
-    private func account(_ raw: Any?, source: String) throws -> (value: String, span: UnicodeScalarSpan) {
+    private func account(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) throws -> (value: String, span: UnicodeScalarSpan) {
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["reference", "evidence"]),
             let declared = value["reference"] as? String
         else { throw SmsExtractorValidationError.accountInvalid }
-        let span = try evidence(value["evidence"], source: source)
+        let span = try evidence(
+            value["evidence"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
         guard let normalized = SmsExtractorNormalizer.normalizeAccount(span.text),
             SmsExtractorNormalizer.normalizeAccount(declared) == normalized
         else { throw SmsExtractorValidationError.accountInvalid }
         return (normalized, span)
     }
 
-    private func counterparty(_ raw: Any?, source: String) throws -> (value: String?, span: UnicodeScalarSpan?) {
+    private func counterparty(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) throws -> (value: String?, span: UnicodeScalarSpan?) {
         guard let raw, !(raw is NSNull) else { return (nil, nil) }
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["value", "evidence"]),
             let declared = value["value"] as? String
         else { throw SmsExtractorValidationError.counterpartyInvalid }
-        let span = try evidence(value["evidence"], source: source)
+        let span = try evidence(
+            value["evidence"],
+            source: source,
+            strictSpanCoordinates: strictSpanCoordinates
+        )
         guard let normalized = SmsExtractorNormalizer.normalizeCounterparty(span.text),
             SmsExtractorNormalizer.normalizeCounterparty(declared) == normalized
         else { throw SmsExtractorValidationError.counterpartyInvalid }
         return (normalized, span)
     }
 
-    private func evidence(_ raw: Any?, source: String) throws -> UnicodeScalarSpan {
+    private func evidence(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) throws -> UnicodeScalarSpan {
         guard let object = raw as? [String: Any],
             Set(object.keys) == Set(["start_scalar", "end_scalar", "text"]),
             let start = exactInteger(object["start_scalar"]),
             let end = exactInteger(object["end_scalar"]),
             let text = object["text"] as? String
         else { throw SmsExtractorValidationError.evidenceInvalid }
-        return try UnicodeScalarSpan(source: source, startScalar: start, endScalar: end, text: text)
+        return try UnicodeScalarSpan(
+            source: source,
+            startScalar: start,
+            endScalar: end,
+            text: text,
+            strictCoordinates: strictSpanCoordinates
+        )
     }
 
     private func exactInteger(_ raw: Any?) -> Int? {
@@ -379,7 +472,7 @@ nonisolated struct SmsExtractorValidator {
         guard value.isFinite,
             value.rounded(.towardZero) == value,
             value >= Double(Int.min),
-            value <= Double(Int.max)
+            value < Double(Int.max)
         else { return nil }
         return Int(value)
     }
