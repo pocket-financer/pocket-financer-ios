@@ -104,6 +104,65 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
+    func testAccountFilterMenuShowsPillFiltersTransactionsAndClears() throws {
+        let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        let transactionsTab = app.tabBars.buttons["Transactions"]
+        XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
+        transactionsTab.tap()
+        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+
+        let filterMenu = app.buttons["account-filter-menu"]
+        XCTAssertFalse(filterMenu.exists)
+
+        // First account + transaction (default sample alert: HDFC a/c XXXXXX0000 at Demo Store)
+        importSampleAlert(in: app)
+        confirmFirstNeedsReviewAlert(in: app)
+
+        // Still only 1 account and no unassigned transactions -> filter stays hidden
+        XCTAssertFalse(filterMenu.waitForExistence(timeout: 2))
+
+        // Second account + transaction (ICICI card XX4321 at Coffee House)
+        importAlert(
+            in: app,
+            sender: "AX-ICICIB",
+            body: "ICICI Bank: Rs.250.00 debited from card XX4321 on 06-08-2026 at Coffee House."
+        )
+        confirmFirstNeedsReviewAlert(in: app)
+
+        // With 2 distinct accounts, the toolbar filter menu becomes visible
+        XCTAssertTrue(waitForHittable(filterMenu, timeout: 10))
+        filterMenu.tap()
+
+        // Pick the account option for suffix 4321
+        let iciciOption = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "4321")
+        ).firstMatch
+        XCTAssertTrue(waitForHittable(iciciOption, timeout: 8))
+        iciciOption.tap()
+
+        // Active filter pill appears and list filters to the 4321 (Rs.250) transaction only
+        let filterPill = app.descendants(matching: .any)["active-account-filter-pill"]
+        XCTAssertTrue(filterPill.waitForExistence(timeout: 8))
+        let iciciRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "250")
+        ).firstMatch
+        let hdfcRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "500")
+        ).firstMatch
+        XCTAssertTrue(iciciRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(hdfcRow.waitForNonExistence(timeout: 5))
+
+        // Clear the filter via the pill's clear button
+        let clearButton = app.buttons["clear-account-filter-button"]
+        XCTAssertTrue(waitForHittable(clearButton, timeout: 5))
+        clearButton.tap()
+
+        XCTAssertTrue(filterPill.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(iciciRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(hdfcRow.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testPrivacyShieldClearsOnLaunchAndReactivation() throws {
         let app = launchResetApp(completedOnboarding: true)
         let privacyShield = app.descendants(matching: .any)["privacy-shield"]
@@ -198,6 +257,11 @@ final class PocketFinancerUITests: XCTestCase {
 
     @MainActor
     private func importSampleAlert(in app: XCUIApplication) {
+        importAlert(in: app, sender: nil, body: nil)
+    }
+
+    @MainActor
+    private func importAlert(in app: XCUIApplication, sender: String?, body: String?) {
         let importButton = app.buttons["import-alert-button"]
         XCTAssertTrue(waitForHittable(importButton, timeout: 10))
         importButton.tap()
@@ -208,7 +272,16 @@ final class PocketFinancerUITests: XCTestCase {
             importButton.tap()
             XCTAssertTrue(manualBody.waitForExistence(timeout: 10))
         }
-        XCTAssertTrue(app.textFields["manual-sender"].waitForExistence(timeout: 5))
+        let manualSender = app.textFields["manual-sender"]
+        XCTAssertTrue(manualSender.waitForExistence(timeout: 5))
+
+        if let sender {
+            replaceText(in: manualSender, with: sender)
+        }
+        if let body {
+            replaceText(in: manualBody, with: body)
+        }
+
         let submitButton = app.buttons["manual-import-submit"]
         XCTAssertTrue(waitForHittable(submitButton, timeout: 5))
         submitButton.tap()
@@ -216,6 +289,47 @@ final class PocketFinancerUITests: XCTestCase {
         let importAlert = app.alerts["Import result"]
         XCTAssertTrue(importAlert.waitForExistence(timeout: 15))
         importAlert.buttons["Done"].tap()
+    }
+
+    @MainActor
+    private func replaceText(in element: XCUIElement, with text: String) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        if let current = element.value as? String, !current.isEmpty {
+            let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count)
+            element.typeText(deleteString)
+        }
+        element.typeText(text)
+    }
+
+    @MainActor
+    private func confirmFirstNeedsReviewAlert(in app: XCUIApplication) {
+        let reviewRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
+        ).firstMatch
+        XCTAssertTrue(waitForHittable(reviewRow, timeout: 10))
+        reviewRow.tap()
+
+        XCTAssertTrue(app.navigationBars["Review transaction"].waitForExistence(timeout: 10))
+        for identifier in [
+            "review-quick-amount-0",
+            "review-quick-direction-0",
+            "review-quick-account-0",
+        ] {
+            let chip = app.buttons[identifier]
+            XCTAssertTrue(
+                scrollToHittable(chip, in: app, maximumSwipes: 6),
+                "Expected quick-choice chip \(identifier) to be hittable"
+            )
+            chip.tap()
+        }
+
+        let confirmButton = app.buttons["review-confirm-transaction"]
+        XCTAssertTrue(scrollToHittable(confirmButton, in: app, maximumSwipes: 6))
+        XCTAssertTrue(confirmButton.isEnabled)
+        confirmButton.tap()
+
+        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
     @MainActor

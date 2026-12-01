@@ -4,26 +4,47 @@ import SwiftUI
 
 struct TransactionsView: View {
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
+    @Query(sort: \Account.name) private var accounts: [Account]
     @Query(sort: \InboxAlert.createdAt, order: .reverse) private var alerts: [InboxAlert]
     @Query(sort: \SmsReviewCase.updatedAt, order: .reverse) private var reviewCases: [SmsReviewCase]
     @Query(sort: \SmsReconstructedResult.createdAt, order: .reverse)
     private var reconstructedResults: [SmsReconstructedResult]
     @State private var searchText = ""
+    @State private var selectedAccountFilter: TransactionAccountFilter = .all
     @State private var showingManualImport = false
 
+    private var shouldShowAccountFilter: Bool {
+        selectedAccountFilter.isActive
+            || TransactionAccountFilter.shouldShowFilter(
+                accounts: accounts,
+                transactions: transactions
+            )
+    }
+
+    private var accountFilterOptions: [TransactionAccountFilterOption] {
+        TransactionAccountFilter.options(accounts: accounts, transactions: transactions)
+    }
+
     private var reviewTransactions: [Transaction] {
-        transactions.filter { transaction in
-            transaction.reviewState == .needsReview && matchesSearch(transaction)
-        }
+        TransactionAccountFilter.filteredTransactions(
+            transactions,
+            reviewState: .needsReview,
+            accountFilter: selectedAccountFilter,
+            searchText: searchText
+        )
     }
 
     private var confirmedTransactions: [Transaction] {
-        transactions.filter { transaction in
-            transaction.reviewState == .confirmed && matchesSearch(transaction)
-        }
+        TransactionAccountFilter.filteredTransactions(
+            transactions,
+            reviewState: .confirmed,
+            accountFilter: selectedAccountFilter,
+            searchText: searchText
+        )
     }
 
     private var reviewAlerts: [InboxAlert] {
+        guard !selectedAccountFilter.isActive else { return [] }
         let representedTransactionIDs = Set(
             transactions
                 .filter { $0.reviewState == .needsReview }
@@ -41,7 +62,7 @@ struct TransactionsView: View {
     }
 
     private var processingAlerts: [InboxAlert] {
-        guard searchText.isEmpty else { return [] }
+        guard searchText.isEmpty, !selectedAccountFilter.isActive else { return [] }
         return alerts.filter { $0.status == .pending || $0.status == .processing }
     }
 
@@ -52,16 +73,27 @@ struct TransactionsView: View {
             || !confirmedTransactions.isEmpty
     }
 
+    private var emptyState: TransactionEmptyState {
+        TransactionAccountFilter.emptyState(
+            accountFilter: selectedAccountFilter,
+            searchText: searchText,
+            accounts: accounts
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if !hasVisibleContent {
                     EmptyStateView(
                         systemImage: "text.document",
-                        title: searchText.isEmpty ? "No transactions" : "No matches",
-                        detail: searchText.isEmpty
-                            ? "Use the plus button to try a synthetic transaction alert."
-                            : "Try a different merchant or account."
+                        title: emptyState.title,
+                        detail: emptyState.detail,
+                        actionTitle: emptyState.actionTitle,
+                        actionAccessibilityIdentifier: "reset-account-filter-empty-state",
+                        action: selectedAccountFilter.isActive
+                            ? { selectedAccountFilter = .all }
+                            : nil
                     )
                 } else {
                     List {
@@ -124,9 +156,39 @@ struct TransactionsView: View {
                     .listStyle(.insetGrouped)
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if selectedAccountFilter.isActive {
+                    activeFilterBanner
+                }
+            }
             .navigationTitle("Transactions")
             .searchable(text: $searchText, prompt: "Merchant or account")
             .toolbar {
+                if shouldShowAccountFilter {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Picker("Filter by Account", selection: $selectedAccountFilter) {
+                                ForEach(accountFilterOptions) { option in
+                                    Label(option.title, systemImage: option.systemImage)
+                                        .tag(option.filter)
+                                }
+                            }
+                        } label: {
+                            Label(
+                                "Filter by Account",
+                                systemImage: selectedAccountFilter.isActive
+                                    ? "line.3.horizontal.decrease.circle.fill"
+                                    : "line.3.horizontal.decrease.circle"
+                            )
+                        }
+                        .tint(selectedAccountFilter.isActive ? .accentColor : nil)
+                        .accessibilityIdentifier("account-filter-menu")
+                        .accessibilityValue(
+                            selectedAccountFilter.activeLabel(accounts: accounts) ?? "All Accounts"
+                        )
+                    }
+                }
+
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showingManualImport = true
@@ -136,16 +198,54 @@ struct TransactionsView: View {
                     .accessibilityIdentifier("import-alert-button")
                 }
             }
+            .onChange(of: accounts.map(\.id)) { _, accountIDs in
+                if case .account(let selectedID) = selectedAccountFilter,
+                    !accountIDs.contains(selectedID)
+                {
+                    selectedAccountFilter = .all
+                }
+            }
             .sheet(isPresented: $showingManualImport) {
                 ManualAlertImportView()
             }
         }
     }
 
-    private func matchesSearch(_ transaction: Transaction) -> Bool {
-        searchText.isEmpty
-            || transaction.merchant.localizedCaseInsensitiveContains(searchText)
-            || (transaction.accountLabel?.localizedCaseInsensitiveContains(searchText) ?? false)
+    private var activeFilterBanner: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: selectedAccountFilter.activeSystemImage(accounts: accounts))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+                Text(selectedAccountFilter.activeLabel(accounts: accounts) ?? "Account")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Button {
+                    selectedAccountFilter = .all
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Clear account filter")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("clear-account-filter-button")
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 8)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 1)
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("active-account-filter-pill")
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     private func activeReviewCase(for alert: InboxAlert) -> SmsReviewCase? {
