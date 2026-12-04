@@ -9,6 +9,7 @@ enum StoreBootstrapState {
 
 @MainActor
 struct StoreBootstrapView: View {
+    @AppAppearanceState private var appearance
     @State private var state: StoreBootstrapState = .loading
     private let openDatabase: @MainActor @Sendable () async throws -> AppDatabase
 
@@ -21,20 +22,23 @@ struct StoreBootstrapView: View {
     }
 
     var body: some View {
-        switch state {
-        case .loading:
-            LocalStoreLoadingView()
-                .task {
-                    await load()
+        Group {
+            switch state {
+            case .loading:
+                LocalStoreLoadingView()
+                    .task {
+                        await load()
+                    }
+            case .ready(let database):
+                AppRootView()
+                    .modelContainer(database.container)
+            case .unavailable(let failure):
+                LocalStoreUnavailableView(failure: failure) {
+                    state = .loading
                 }
-        case .ready(let database):
-            AppRootView()
-                .modelContainer(database.container)
-        case .unavailable(let failure):
-            LocalStoreUnavailableView(failure: failure) {
-                state = .loading
             }
         }
+        .preferredColorScheme(appearance.preferredColorScheme)
     }
 
     private func load() async {
@@ -80,6 +84,7 @@ struct StoreBootstrapView: View {
             UserDefaults.standard.set(false, forKey: AppPreferenceKey.completedOnboarding)
             PrimaryCurrencySettings.reset()
             ExtractionValidationSettings.reset()
+            AppearanceSettings.reset()
             try? LocalDataService(context: database.container.mainContext).eraseAll()
         #endif
     }
