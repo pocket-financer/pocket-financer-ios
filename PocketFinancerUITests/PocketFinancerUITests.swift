@@ -400,12 +400,20 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
+    private func isWithinSafeViewport(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        let viewportHeight = app.frame.height
+        return !frame.isEmpty && frame.midY > 60 && frame.midY < viewportHeight - 72
+    }
+
+    @MainActor
     private func scrollToHittable(
         _ element: XCUIElement,
         in app: XCUIApplication,
         maximumSwipes: Int = 6
     ) -> Bool {
-        if waitForHittable(element, timeout: 4.0) {
+        if isWithinSafeViewport(element, in: app) && waitForHittable(element, timeout: 4.0) {
             return true
         }
         let viewportHeight = app.frame.height
@@ -415,7 +423,7 @@ final class PocketFinancerUITests: XCTestCase {
             } else {
                 scrollContent(in: app, downward: true)
             }
-            if waitForHittable(element, timeout: 2.5) {
+            if isWithinSafeViewport(element, in: app) && waitForHittable(element, timeout: 2.5) {
                 return true
             }
         }
