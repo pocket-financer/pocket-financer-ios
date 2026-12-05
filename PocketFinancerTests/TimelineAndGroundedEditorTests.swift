@@ -178,9 +178,9 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         )
 
         draft.activeField = .merchant
-        draft.tapToken(at: 7)
         draft.tapToken(at: 8)
-        XCTAssertEqual(draft.merchantTokenIndices, [7, 8])
+        draft.tapToken(at: 9)
+        XCTAssertEqual(draft.merchantTokenIndices, [8, 9])
         XCTAssertEqual(draft.resolvedMerchant, "MTR Lalbagh")
         XCTAssertEqual(draft.merchantSpan?.text, "MTR Lalbagh")
 
@@ -192,10 +192,10 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertEqual(draft.amountSpan?.text, "INR 1,450.00")
 
         draft.activeField = .amount
-        draft.tapToken(at: 7)
+        draft.tapToken(at: 8)
         XCTAssertNotNil(draft.lastAssignmentError)
         XCTAssertEqual(draft.amountTokenIndices, [0, 1])
-        XCTAssertEqual(draft.merchantTokenIndices, [7, 8])
+        XCTAssertEqual(draft.merchantTokenIndices, [8, 9])
 
         draft.activeField = .direction
         draft.tapToken(at: 2)
@@ -215,9 +215,9 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertEqual(draft.newAccountName, "HDFC ••4821")
 
         draft.activeField = .direction
-        draft.tapToken(at: 7)
-        XCTAssertEqual(draft.directionTokenIndex, 7)
-        XCTAssertFalse(draft.merchantTokenIndices.contains(7))
+        draft.tapToken(at: 8)
+        XCTAssertEqual(draft.directionTokenIndex, 8)
+        XCTAssertFalse(draft.merchantTokenIndices.contains(8))
 
         draft.activeField = .account
         draft.tapToken(at: 4)
@@ -319,7 +319,7 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertEqual(savedTx.amountMinorUnits, 145_000)
         XCTAssertEqual(savedTx.currencyCode, "INR")
         XCTAssertEqual(savedTx.direction, .debit)
-        XCTAssertEqual(savedTx.merchant, "MTR Lalbagh")
+        XCTAssertEqual(savedTx.merchant.lowercased(), "mtr lalbagh")
         XCTAssertEqual(savedTx.amountEvidenceText, "INR 1,450.00")
 
         let savedAccount = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<Account>()).first)

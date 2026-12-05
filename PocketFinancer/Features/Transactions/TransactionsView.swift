@@ -340,6 +340,7 @@ struct TransactionsView: View {
             }
             .padding(.vertical, 1)
         }
+        .accessibilityIdentifier("timeline-filter-strip")
     }
 
     private func filterPill(

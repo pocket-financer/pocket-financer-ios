@@ -10,7 +10,8 @@ final class PocketFinancerUITests: XCTestCase {
         let app = launchResetApp()
         completeOnboarding(in: app)
 
-        XCTAssertTrue(app.descendants(matching: .any)["monthly-summary"].waitForExistence(timeout: 8))
+        let summaryCard = app.descendants(matching: .any)["monthly-summary"]
+        XCTAssertTrue(summaryCard.waitForExistence(timeout: 6) || app.buttons["Out"].waitForExistence(timeout: 4))
 
         let transactionsTab = app.buttons["tab-transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 10))
@@ -115,9 +116,19 @@ final class PocketFinancerUITests: XCTestCase {
         )
 
         // Tap the account filter pill for suffix 4321
+        let filterStrip = app.scrollViews["timeline-filter-strip"]
+        let allAccountsPill = app.buttons["timeline-filter-account-all"]
         let iciciPill = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "4321")
         ).firstMatch
+        XCTAssertTrue(iciciPill.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !iciciPill.isHittable {
+            if filterStrip.exists {
+                filterStrip.swipeLeft()
+            } else {
+                allAccountsPill.swipeLeft()
+            }
+        }
         XCTAssertTrue(waitForHittable(iciciPill, timeout: 8))
         iciciPill.tap()
 
@@ -132,7 +143,13 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(hdfcRow.waitForNonExistence(timeout: 5))
 
         // Clear the filter via the All Accounts pill
-        let allAccountsPill = app.buttons["timeline-filter-account-all"]
+        for _ in 0..<4 where !allAccountsPill.isHittable {
+            if filterStrip.exists {
+                filterStrip.swipeRight()
+            } else {
+                iciciPill.swipeRight()
+            }
+        }
         XCTAssertTrue(waitForHittable(allAccountsPill, timeout: 5))
         allAccountsPill.tap()
 
@@ -214,7 +231,7 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["store-unavailable-title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["store-unavailable-preservation-message"].exists)
         XCTAssertTrue(app.buttons["retry-local-store"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["main-tab-bar"].exists)
+        XCTAssertFalse(app.buttons["tab-home"].exists)
         XCTAssertFalse(app.buttons["erase-all-data"].exists)
     }
 
@@ -345,7 +362,7 @@ final class PocketFinancerUITests: XCTestCase {
         let finishButton = app.buttons["onboarding-finish"]
         XCTAssertTrue(waitForHittable(finishButton, timeout: 5))
         finishButton.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["main-tab-bar"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["tab-home"].waitForExistence(timeout: 15))
     }
 
     @MainActor

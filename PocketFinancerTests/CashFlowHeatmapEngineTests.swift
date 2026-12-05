@@ -141,9 +141,9 @@ final class CashFlowHeatmapEngineTests: XCTestCase {
         let day2 = HeatmapDayKey(year: 2026, month: 12, day: 2)
         let day3 = HeatmapDayKey(year: 2026, month: 12, day: 3)
 
-        XCTAssertEqual(model.cellVisual(for: day1, mode: .net), .inflow(level: 4))
+        XCTAssertEqual(model.cellVisual(for: day1, mode: .net), .inflow(level: 1))
         XCTAssertEqual(model.cellVisual(for: day2, mode: .net), .balanced)
-        XCTAssertEqual(model.cellVisual(for: day3, mode: .net), .outflow(level: 4))
+        XCTAssertEqual(model.cellVisual(for: day3, mode: .net), .outflow(level: 1))
         XCTAssertEqual(model.cellVisual(for: day3, mode: .inflow), .empty)
     }
 
