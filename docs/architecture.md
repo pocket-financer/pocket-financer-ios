@@ -27,7 +27,7 @@ flowchart LR
 ## Routing and settlement
 
 - **Automatic save:** Valid `posted` extractions that resolve to a unique confirmed `SmsAccountAlias` and clear the 5-minute (`300` seconds) duplicate window `(accountID, direction, minorUnits, currency)` atomically persist `Transaction`, `SmsTransactionRevision` (`automatic_grounded_extraction`), and `.persisted` operation state.
-- **Review retention:** Unresolved, ambiguous, abstained, invalid, interrupted, failed, or 300-second duplicate extractions retain source evidence and open or update an `SmsReviewCase`. Confirming or correcting in Review (`ReviewCorrectionView` / `GroundedReviewCorrectionView`) atomically writes `Transaction`, links or creates the confirmed `Account` and `SmsAccountAlias`, and appends a hash-chained `SmsUserFeedbackEvent`.
+- **Review retention:** Unresolved, ambiguous, abstained, invalid, interrupted, failed, or 300-second duplicate extractions retain source evidence and open or update an `SmsReviewCase`. Confirming or correcting in Review (`UnifiedGroundedEditorSheet`) atomically writes `Transaction`, links or creates the confirmed `Account` and `SmsAccountAlias`, and appends a hash-chained `SmsUserFeedbackEvent`.
 - **Body-free tombstones:** Prefilter exclusions (`tombstoned_excluded`) and valid `none` extractions (`tombstoned_none`) erase `InboxAlert.rawBody` (`""`) and redact stored analysis and selector request text (`"{}"`).
 - **Host-owned receipt time:** Transaction timestamps come from host-owned `platform_received` receipt time and are read-only in grounded Review.
 
@@ -40,8 +40,8 @@ flowchart LR
 | Domain | `PocketFinancer/Domain/` | `AlertSourceIdentity`, `AlertProcessingDiagnostics` code presentation |
 | Services | `PocketFinancer/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
 | Intents | `PocketFinancer/Intents/` | Background-safe `ImportTransactionAlertIntent` durable inbox admission |
-| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Home`, `Transactions` (`ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `ReviewCorrectionView`, `GroundedReviewCorrectionView`, `TransactionDetailView`), and `Settings` |
-| Shared | `PocketFinancer/Shared/` | `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `TransactionRow`, `EmptyStateView` |
+| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Home` (`CashFlowHeatmapEngine`, `CashFlowHeatmapCard`, `MonthlyStatementSheet`), `Transactions` (`TransactionsView`, `TimelineLedgerEngine`, `ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `UnifiedGroundedEditorSheet`, `VerifiedLedgerReceiptSheet`), and `Settings` |
+| Shared | `PocketFinancer/Shared/` | `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `LiveEngineInspectorSheet`, `Theme/` (`DirectionBColors`, `DirectionBTypography`, `DirectionBSurfaceModifiers`, `AppearanceSettings`, `RamsCounterbalanceMark`, `LiveEngineCoordinator`, `DirectionBTabBar`) |
 | Contract assets | `PocketFinancer/Resources/SmsProcessing/` | `release-manifest.json` + 17 SHA-256-verified iOS schemas, profiles, and Apple FM prompt |
 
 ## Processing transparency and durable audit records
@@ -64,7 +64,7 @@ Displays the outcome summary, tombstone `retentionState` when discarded, linked 
 
 ### Optional strict span coordinate check (`ExtractionValidationSettings`)
 
-**Settings → On-device intelligence → Strict span coordinate check** defaults to **off** (`strictSpanCoordinatesEnabled = false`). When off, `SmsExtractorValidator` still rejects empty or hallucinated evidence text, and resolves exact verbatim substrings in `source.unicodeScalars` to real Unicode-scalar coordinates (choosing the occurrence nearest any non-negative `start_scalar` hint, breaking ties to the earlier offset, or choosing the first occurrence when `start_scalar < 0`). When on, extracted `start_scalar`/`end_scalar` indices must strictly slice the declared text. Each `SmsProcessingOperation` snapshots `extractor.strict_span_coordinates` at admission; `"current"` retries read the current toggle, `"original"` retries preserve the parent snapshot (defaulting to `true` for legacy operations without the field), and grounded Review (`SmsReviewProjection`, `SmsProcessingStore`) always enforces strict Unicode-scalar coordinates.
+**Settings → On-Device AI → Strict span coordinate check** defaults to **off** (`strictSpanCoordinatesEnabled = false`). When off, `SmsExtractorValidator` still rejects empty or hallucinated evidence text, and resolves exact verbatim substrings in `source.unicodeScalars` to real Unicode-scalar coordinates (choosing the occurrence nearest any non-negative `start_scalar` hint, breaking ties to the earlier offset, or choosing the first occurrence when `start_scalar < 0`). When on, extracted `start_scalar`/`end_scalar` indices must strictly slice the declared text. Each `SmsProcessingOperation` snapshots `extractor.strict_span_coordinates` at admission; `"current"` retries read the current toggle, `"original"` retries preserve the parent snapshot (defaulting to `true` for legacy operations without the field), and grounded Review (`SmsReviewProjection`, `SmsProcessingStore`) always enforces strict Unicode-scalar coordinates.
 
 ### Apple Foundation Models API limitations
 

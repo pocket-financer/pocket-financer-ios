@@ -1,153 +1,68 @@
 import AppIntents
+import Foundation
 import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @AppStorage(AppPreferenceKey.completedOnboarding) private var completedOnboarding = true
     @AppStorage(ExtractionValidationSettings.strictSpanCoordinatesKey)
     private var strictSpanCoordinates = ExtractionValidationSettings.defaultStrictSpanCoordinates
+    @AppAppearanceState private var appearance
     @PrimaryCurrencyState private var primaryCurrencyState
     @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
     @Query private var alerts: [InboxAlert]
+    @State private var modelDiagnostic: ModelDiagnostic?
+    @State private var diagnosticsExpanded = false
     @State private var retrying = false
     @State private var showingEraseConfirmation = false
     @State private var resultMessage: String?
 
     private var diagnostics: StorageDiagnostic {
-        StorageDiagnostic(
-            pending: alerts.count { $0.status == .pending || $0.status == .processing },
-            needsReview: alerts.count { $0.status == .needsReview },
-            imported: alerts.count { $0.status == .imported },
-            rejected: alerts.count { $0.status == .rejected },
-            duplicates: alerts.count { $0.status == .duplicate }
-        )
+        StorageDiagnostic.from(statuses: alerts.map(\.status))
+    }
+
+    private var retryEligibleCount: Int {
+        diagnostics.pending + diagnostics.needsReview
+    }
+
+    private var isEraseBlocked: Bool {
+        retrying || (liveEngine?.isActive ?? false)
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Money and locale") {
-                    if !primaryCurrencyState.isConfirmed {
-                        Label(
-                            "Alert processing is paused until you confirm a primary currency.",
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                    }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("Settings")
+                        .font(DirectionBFont.screenTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
 
-                    Picker("Primary currency", selection: $selectedPrimaryCurrency) {
-                        ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
-                            Text(code).tag(code)
-                        }
-                    }
-
-                    Button("Confirm \(selectedPrimaryCurrency) as Primary Currency") {
-                        let waitingAlerts = diagnostics.pending
-                        PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
-                        resultMessage =
-                            waitingAlerts > 0
-                            ? "Primary currency confirmed as \(selectedPrimaryCurrency). "
-                                + "Waiting alerts are now being processed locally."
-                            : "Primary currency confirmed as \(selectedPrimaryCurrency) for future alert processing."
-                    }
-                    .disabled(primaryCurrencyState.confirmedCode == selectedPrimaryCurrency)
-                    .accessibilityIdentifier("settings-confirm-primary-currency")
-
-                    Text(
-                        "This is used only when a message has no explicit currency. "
-                            + "Each processing attempt stores its own immutable setting snapshot."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    currencyAndAppearanceSection
+                    shortcutsIngestionSection
+                    onDeviceAISection
+                    dataAndPrivacySection
+                    advancedDiagnosticsSection
+                    aboutSection
                 }
-
-                Section("On-device intelligence") {
-                    CurrentModelStatusView()
-                        .padding(.vertical, 6)
-
-                    Toggle("Strict span coordinate check", isOn: $strictSpanCoordinates)
-                        .accessibilityIdentifier("settings-strict-span-coordinates")
-
-                    Text(
-                        "When off, extracted evidence text is verified verbatim in the message "
-                            + "without requiring exact model offsets. Changes apply to new and retried alerts."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                    Button {
-                        Task { await retrySavedAlerts() }
-                    } label: {
-                        Label(retrying ? "Retrying…" : "Retry Saved Alerts", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(retrying || (diagnostics.pending == 0 && diagnostics.needsReview == 0))
-                    .accessibilityIdentifier("retry-saved-alerts")
-                }
-
-                Section("Shortcuts ingestion") {
-                    NavigationLink {
-                        AutomationSetupView()
-                    } label: {
-                        Label("Automation Setup", systemImage: "command")
-                    }
-
-                    ShortcutsLink()
-                        .shortcutsLinkStyle(.automaticOutline)
-
-                    Text(
-                        "Automations are personal OS settings. Pocket Financer cannot create, inspect, or silently change them."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
-
-                Section("Local inbox diagnostics") {
-                    DiagnosticRow(title: "Waiting", value: diagnostics.pending, color: .blue)
-                    DiagnosticRow(title: "Needs review", value: diagnostics.needsReview, color: .orange)
-                    DiagnosticRow(title: "Imported", value: diagnostics.imported, color: .green)
-                    DiagnosticRow(title: "Rejected safely", value: diagnostics.rejected, color: .secondary)
-                    DiagnosticRow(title: "Duplicates", value: diagnostics.duplicates, color: .secondary)
-                }
-
-                Section("Privacy") {
-                    NavigationLink {
-                        PrivacyDetailsView()
-                    } label: {
-                        Label("How your data is handled", systemImage: "hand.raised.fill")
-                    }
-
-                    Button("Show Onboarding Again") {
-                        completedOnboarding = false
-                    }
-                }
-
-                Section {
-                    Button("Erase All Local Data", role: .destructive) {
-                        showingEraseConfirmation = true
-                    }
-                    .accessibilityIdentifier("erase-all-data")
-                } footer: {
-                    Text(
-                        "Invalidates active processing and deletes transactions, accounts, queued alerts, retained evidence, and local pipeline audit snapshots from this iPhone."
-                    )
-                }
-
-                Section {
-                    LabeledContent("Version", value: appVersion)
-                    LabeledContent("Storage", value: "This device only")
-                    LabeledContent("Minimum iOS", value: "26.0")
-                } header: {
-                    Text("About")
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 28)
             }
-            .navigationTitle("Settings")
+            .directionBCanvas()
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .onAppear {
                 selectedPrimaryCurrency = primaryCurrencyState.currentCode
             }
             .onChange(of: primaryCurrencyState.currentCode) { _, newValue in
                 selectedPrimaryCurrency = newValue
+            }
+            .task {
+                guard modelDiagnostic == nil else { return }
+                let loaded = await ModelDiagnostics.loadCurrent()
+                guard !Task.isCancelled else { return }
+                modelDiagnostic = loaded
             }
             .confirmationDialog(
                 "Erase every local record?",
@@ -172,6 +87,476 @@ struct SettingsView: View {
         }
     }
 
+    private var currencyAndAppearanceSection: some View {
+        let isCurrencyConfirmedMatch = primaryCurrencyState.confirmedCode == selectedPrimaryCurrency
+
+        return settingsSection("CURRENCY & APPEARANCE") {
+            VStack(spacing: 0) {
+                if !primaryCurrencyState.isConfirmed {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(DirectionBColor.amber)
+                        Text("Alert processing is paused until you confirm a primary currency.")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.amber)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(DirectionBColor.amberSoft)
+
+                    DirectionBHairlineRule()
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Primary currency")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text(
+                                "Used only when a message has no explicit currency. "
+                                    + "Each processing attempt keeps its original snapshot."
+                            )
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Picker("Primary currency", selection: $selectedPrimaryCurrency) {
+                            ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
+                                Text(code).tag(code)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+                    }
+
+                    Button {
+                        let waitingAlerts = diagnostics.pending
+                        PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
+                        resultMessage =
+                            waitingAlerts > 0
+                            ? "Primary currency confirmed as \(selectedPrimaryCurrency). "
+                                + "Waiting alerts are now being processed locally."
+                            : "Primary currency confirmed as \(selectedPrimaryCurrency) for future alert processing."
+                    } label: {
+                        Text(
+                            isCurrencyConfirmedMatch
+                                ? "Confirmed \(selectedPrimaryCurrency)"
+                                : "Confirm \(selectedPrimaryCurrency)"
+                        )
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(
+                            isCurrencyConfirmedMatch ? DirectionBColor.inkMuted : DirectionBColor.canvas
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            isCurrencyConfirmedMatch ? DirectionBColor.surfaceRecessed : DirectionBColor.inkPrimary,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                        )
+                        .overlay {
+                            if isCurrencyConfirmedMatch {
+                                RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isCurrencyConfirmedMatch)
+                    .opacity(isCurrencyConfirmedMatch ? 0.65 : 1.0)
+                    .accessibilityIdentifier("settings-confirm-primary-currency")
+                }
+                .padding(14)
+
+                DirectionBHairlineRule()
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Appearance")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text("Paper Light / Carbon Dark")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(spacing: 2) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            let isSelected = appearance == mode
+                            Button {
+                                $appearance.wrappedValue = mode
+                            } label: {
+                                Text(mode.title)
+                                    .font(DirectionBFont.monoBadge)
+                                    .foregroundStyle(
+                                        isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted
+                                    )
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background {
+                                        if isSelected {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(DirectionBColor.surface)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("settings-appearance-\(mode.rawValue)")
+                        }
+                    }
+                    .padding(2)
+                    .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private var shortcutsIngestionSection: some View {
+        settingsSection("SHORTCUTS INGESTION") {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    AutomationSetupView()
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Automation Setup")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text("Configure Message trigger in Apple Shortcuts")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                DirectionBHairlineRule()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open Shortcuts App")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text("Automations are personal OS settings")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let shortcutsURL = URL(string: "shortcuts://") {
+                            Link("Launch ↗", destination: shortcutsURL)
+                                .font(DirectionBFont.monoSmall)
+                                .foregroundStyle(DirectionBColor.vermilion)
+                        }
+                    }
+
+                    ShortcutsLink()
+                        .shortcutsLinkStyle(.automaticOutline)
+                }
+                .padding(14)
+
+                DirectionBHairlineRule()
+
+                Button {
+                    Task { await retrySavedAlerts() }
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Retry Saved Alerts")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text(
+                                retryEligibleCount > 0
+                                    ? "Re-run extractor on \(retryEligibleCount) saved "
+                                        + "alert\(retryEligibleCount == 1 ? "" : "s")"
+                                    : "No waiting or review alerts to retry"
+                            )
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(retrying ? "Retrying…" : "Retry")
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(DirectionBColor.vermilion)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(retrying || retryEligibleCount == 0)
+                .opacity((retrying || retryEligibleCount == 0) ? 0.5 : 1.0)
+                .accessibilityIdentifier("retry-saved-alerts")
+            }
+        }
+    }
+
+    private var onDeviceAISection: some View {
+        let statusLabel: String
+        let statusColor: Color
+        if let modelDiagnostic {
+            statusLabel = modelDiagnostic.isReady ? "Available" : "Unavailable"
+            statusColor = modelDiagnostic.isReady ? DirectionBColor.green : DirectionBColor.amber
+        } else {
+            statusLabel = "Checking…"
+            statusColor = DirectionBColor.inkMuted
+        }
+
+        return settingsSection("ON-DEVICE AI") {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("Apple Foundation Models")
+                            .font(DirectionBFont.cardTitle)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Spacer(minLength: 8)
+                        Text(statusLabel)
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(statusColor)
+                            .directionBSingleLineReadout()
+                    }
+
+                    Text(
+                        modelDiagnostic?.detail
+                            ?? "System on-device language model. No cloud inference or external API calls."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+
+                DirectionBHairlineRule()
+
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Strict span coordinate check")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text(
+                            "When off, extracted evidence text is verified verbatim without requiring "
+                                + "exact model offsets."
+                        )
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Toggle("Strict span coordinate check", isOn: $strictSpanCoordinates)
+                        .labelsHidden()
+                        .tint(DirectionBColor.vermilion)
+                        .accessibilityIdentifier("settings-strict-span-coordinates")
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private var dataAndPrivacySection: some View {
+        settingsSection("DATA & PRIVACY") {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(
+                        "Saved transactions keep the original forwarded alert body locally inside the "
+                            + "encrypted store as audit evidence."
+                    )
+                    .font(DirectionBFont.body)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    Text(
+                        "Alerts rejected as non-transactions are erased into body-free tombstones. No cloud sync."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+
+                DirectionBHairlineRule()
+
+                NavigationLink {
+                    PrivacyDetailsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("How your data is handled")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                DirectionBHairlineRule()
+
+                Button {
+                    completedOnboarding = false
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("Show Onboarding Again")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                DirectionBHairlineRule()
+
+                Button {
+                    showingEraseConfirmation = true
+                } label: {
+                    Text("Erase all local financial data")
+                        .font(DirectionBFont.caption.weight(.medium))
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            DirectionBColor.vermilionSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                .strokeBorder(DirectionBColor.vermilion, lineWidth: DirectionBRadius.hairline)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isEraseBlocked)
+                .opacity(isEraseBlocked ? 0.45 : 1.0)
+                .padding(14)
+                .accessibilityIdentifier("erase-all-data")
+            }
+        }
+    }
+
+    private var advancedDiagnosticsSection: some View {
+        settingsSection("ADVANCED DIAGNOSTICS") {
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        diagnosticsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(diagnosticsExpanded ? "Hide technical details" : "Show technical details")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text("Local inbox counts & diagnostic counters")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(diagnosticsExpanded ? "−" : "+")
+                            .font(DirectionBFont.monoAmount)
+                            .foregroundStyle(DirectionBColor.vermilion)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-diagnostics-toggle")
+
+                if diagnosticsExpanded {
+                    DirectionBHairlineRule()
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Local Inbox Diagnostics")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+
+                        DiagnosticRow(title: "Waiting", value: diagnostics.pending, color: DirectionBColor.inkPrimary)
+                        DiagnosticRow(
+                            title: "Needs review",
+                            value: diagnostics.needsReview,
+                            color: DirectionBColor.vermilion
+                        )
+                        DiagnosticRow(title: "Imported", value: diagnostics.imported, color: DirectionBColor.green)
+                        DiagnosticRow(
+                            title: "Rejected safely",
+                            value: diagnostics.rejected,
+                            color: DirectionBColor.inkMuted
+                        )
+                        DiagnosticRow(
+                            title: "Duplicates",
+                            value: diagnostics.duplicates,
+                            color: DirectionBColor.inkMuted
+                        )
+                    }
+                    .padding(14)
+                }
+            }
+        }
+    }
+
+    private var aboutSection: some View {
+        settingsSection("ABOUT") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Pocket Financer")
+                        .font(DirectionBFont.cardTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    Spacer(minLength: 8)
+                    Text("v\(appVersion)")
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                }
+
+                Text(
+                    "Local-first financial ledger. Extraction and storage stay on this device. Minimum iOS 26.0."
+                )
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+        }
+    }
+
+    private func settingsSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .padding(.horizontal, 4)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+        }
+    }
+
     private var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
@@ -186,8 +571,27 @@ struct SettingsView: View {
         retrying = true
         defer { retrying = false }
         let before = LocalDataService(context: modelContext).diagnostics()
-        let service = AlertIngestionService(context: modelContext)
-        let retried = await service.processPending(limit: 20, includeNeedsReview: true)
+        let sessionToken = liveEngine?.beginSession()
+        let retriedCount = RetryCountBox()
+        let task = Task { @MainActor in
+            let service = AlertIngestionService(
+                context: modelContext,
+                liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
+            )
+            retriedCount.value = await service.processPending(limit: 20, includeNeedsReview: true)
+        }
+        if let sessionToken {
+            liveEngine?.registerTask(task, for: sessionToken)
+        }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        let retried = retriedCount.value
+        if let sessionToken {
+            liveEngine?.finishSession(sessionToken)
+        }
         let after = LocalDataService(context: modelContext).diagnostics()
         resultMessage = Self.retryStatusMessage(retried: retried, before: before, after: after)
     }
@@ -220,12 +624,17 @@ struct SettingsView: View {
 
     private func eraseAll() {
         do {
+            liveEngine?.resetToIdle()
             try LocalDataService(context: modelContext).eraseAll()
             resultMessage = "All local Pocket Financer data was erased."
         } catch {
             resultMessage = "The local data could not be completely erased. Please try again."
         }
     }
+}
+
+private final class RetryCountBox {
+    var value = 0
 }
 
 private struct DiagnosticRow: View {
@@ -235,13 +644,13 @@ private struct DiagnosticRow: View {
 
     var body: some View {
         HStack {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
             Text(title)
-            Spacer()
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+            Spacer(minLength: 8)
             Text(value, format: .number)
-                .foregroundStyle(.secondary)
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(color)
                 .monospacedDigit()
         }
     }
@@ -249,95 +658,184 @@ private struct DiagnosticRow: View {
 
 struct AutomationSetupView: View {
     var body: some View {
-        List {
-            Section {
-                AutomationStep(number: 1, text: "Open Shortcuts and tap the Automation tab at the bottom.")
-                AutomationStep(
-                    number: 2,
-                    text: "Tap New Automation, or + if you already have one, then choose Message under Communication."
-                )
-                AutomationStep(
-                    number: 3,
-                    text:
-                        "Set Message Contains to debited, leave Sender empty, choose Run Immediately, then continue to a New Blank Automation. Do not choose Find Messages."
-                )
-                AutomationStep(
-                    number: 4,
-                    text:
-                        "Tap Add Action, open Apps → Pocket Financer, and add Import Transaction Alert. Searching that exact action name also works."
-                )
-                AutomationStep(
-                    number: 5,
-                    text:
-                        "Clear the Message Body slot, then insert the Shortcut Input variable and select its Content property. The final slot may display Shortcut Input and Content together as one property-qualified variable; do not insert either variable a second time. Leave Sender and Received At empty."
-                )
-                AutomationStep(
-                    number: 6,
-                    text: "Confirm the action reads Import transaction alert from Content, then tap Done."
-                )
-            } header: {
-                Text("Message automation")
-            } footer: {
-                Text(
-                    "Start with one synthetic incoming message. The app uses the time it receives the alert when the Message trigger has no date field."
-                )
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                sectionCard("MESSAGE AUTOMATION") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        AutomationStep(number: 1, text: "Open Shortcuts and tap the Automation tab at the bottom.")
+                        AutomationStep(
+                            number: 2,
+                            text:
+                                "Tap New Automation, or + if you already have one, then choose Message "
+                                + "under Communication."
+                        )
+                        AutomationStep(
+                            number: 3,
+                            text:
+                                "Set Message Contains to debited, leave Sender empty, choose Run Immediately, "
+                                + "then continue to a New Blank Automation. Do not choose Find Messages."
+                        )
+                        AutomationStep(
+                            number: 4,
+                            text:
+                                "Tap Add Action, open Apps → Pocket Financer, and add Import Transaction Alert. "
+                                + "Searching that exact action name also works."
+                        )
+                        AutomationStep(
+                            number: 5,
+                            text:
+                                "Clear the Message Body slot, then insert the Shortcut Input variable and select "
+                                + "its Content property. Do not insert either variable a second time. "
+                                + "Leave Sender and Received At empty."
+                        )
+                        AutomationStep(
+                            number: 6,
+                            text: "Confirm the action reads Import transaction alert from Content, then tap Done."
+                        )
 
-            Section("Sender-independent coverage") {
-                Text(
-                    "After the first test works, add Message automations for the currency markers your bank alerts use (for example Rs, INR, and ₹, or $, USD, and EUR). Do not add a Sender condition. Pocket Financer filters non-transactions locally and deduplicates overlapping matches."
-                )
-            }
+                        Text(
+                            "Start with one synthetic incoming message. The app uses the time it receives the alert "
+                                + "when the Message trigger has no date field."
+                        )
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .padding(.top, 4)
+                    }
+                    .padding(14)
+                }
 
-            Section("Open Shortcuts") {
-                ShortcutsLink()
-                    .shortcutsLinkStyle(.automaticOutline)
+                sectionCard("SENDER-INDEPENDENT COVERAGE") {
+                    Text(
+                        "After the first test works, add Message automations for the currency markers your bank "
+                            + "alerts use (for example Rs, INR, and ₹, or $, USD, and EUR). Do not add a Sender "
+                            + "condition. Pocket Financer filters non-transactions locally and deduplicates matches."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(14)
+                }
 
-                Link(destination: URL(string: "shortcuts://")!) {
-                    Label("Launch Shortcuts", systemImage: "arrow.up.forward.app")
+                sectionCard("OPEN SHORTCUTS") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ShortcutsLink()
+                            .shortcutsLinkStyle(.automaticOutline)
+
+                        if let shortcutsURL = URL(string: "shortcuts://") {
+                            Link(destination: shortcutsURL) {
+                                Label("Launch Shortcuts", systemImage: "arrow.up.forward.app")
+                                    .font(DirectionBFont.monoSmall)
+                                    .foregroundStyle(DirectionBColor.vermilion)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+
+                sectionCard("SYNTHETIC TEST ALERT") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(ManualAlertImportView.sample)
+                            .font(DirectionBFont.monoToken)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .textSelection(.enabled)
+                        Text("Never place a real account alert in screenshots, issues, or source control.")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .padding(14)
                 }
             }
-
-            Section("Synthetic test alert") {
-                Text(ManualAlertImportView.sample)
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
-                Text("Never place a real account alert in screenshots, issues, or source control.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(16)
         }
+        .directionBCanvas()
         .navigationTitle("Automation Setup")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func sectionCard<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .padding(.horizontal, 4)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+        }
     }
 }
 
 private struct PrivacyDetailsView: View {
     var body: some View {
-        List {
-            Section("Local processing") {
-                Label("Apple Foundation Models runs on device", systemImage: "apple.intelligence")
-                Label("No network client or analytics SDK", systemImage: "network.slash")
-                Label("No CloudKit transaction sync", systemImage: "icloud.slash")
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                sectionCard("LOCAL PROCESSING") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Apple Foundation Models runs on device", systemImage: "apple.intelligence")
+                        Label("No network client or analytics SDK", systemImage: "network.slash")
+                        Label("No CloudKit transaction sync", systemImage: "icloud.slash")
+                    }
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .padding(14)
+                }
 
-            Section("Automatic saving and review") {
-                Text(
-                    "Valid transaction alerts for accounts you have already confirmed are saved automatically on this iPhone. Alerts with unrecognized or ambiguous accounts, possible duplicates within 5 minutes, or incomplete extractions wait in Needs Review until you confirm or reject them."
-                )
-            }
+                sectionCard("AUTOMATIC SAVING AND REVIEW") {
+                    Text(
+                        "Valid transaction alerts for accounts you have already confirmed are saved automatically "
+                            + "on this iPhone. Alerts with unrecognized or ambiguous accounts, possible duplicates "
+                            + "within 5 minutes, or incomplete extractions wait in Needs Review."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(14)
+                }
 
-            Section("Evidence and tombstones") {
-                Text(
-                    "Confirmed transactions keep their local alert evidence attached so you can audit extractions. Alerts excluded by the local prefilter, classified as non-transactions by the model, or rejected by you in Review erase their raw message body, sender, and model artifacts into body-free tombstones."
-                )
-            }
+                sectionCard("EVIDENCE AND TOMBSTONES") {
+                    Text(
+                        "Confirmed transactions keep their local alert evidence attached so you can audit extractions. "
+                            + "Alerts excluded by the local prefilter, classified as non-transactions by the model, "
+                            + "or rejected by you in Review erase their raw message body, sender, and model artifacts "
+                            + "into body-free tombstones."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(14)
+                }
 
-            Section("Device protection") {
-                Text(
-                    "The database is excluded from device backup and protected until the first device unlock after reboot. That protection level allows a user-approved automation to save alerts while the phone is subsequently locked."
-                )
+                sectionCard("DEVICE PROTECTION") {
+                    Text(
+                        "The database is excluded from device backup and protected until the first device unlock "
+                            + "after reboot, allowing Shortcuts to save alerts while locked."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(14)
+                }
             }
+            .padding(16)
         }
+        .directionBCanvas()
         .navigationTitle("Privacy")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func sectionCard<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .padding(.horizontal, 4)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+        }
     }
 }

@@ -6,6 +6,7 @@ struct ManualAlertImportView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @State private var sender = "AX-HDFCBK"
     @State private var alertBody = sample
     @State private var isImporting = false
@@ -13,30 +14,63 @@ struct ManualAlertImportView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Sender (optional)", text: $sender)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("manual-sender")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ALERT")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .padding(.horizontal, 4)
 
-                    TextEditor(text: $alertBody)
-                        .frame(minHeight: 180)
-                        .font(.body)
-                        .accessibilityLabel("Alert body")
-                        .accessibilityIdentifier("manual-body")
-                } header: {
-                    Text("Alert")
-                } footer: {
-                    Text("Use synthetic data while testing. The full alert is saved locally before parsing.")
-                }
+                        VStack(spacing: 0) {
+                            TextField("Sender (optional)", text: $sender)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .font(DirectionBFont.monoSmall)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .padding(12)
+                                .accessibilityIdentifier("manual-sender")
 
-                Section("What happens") {
-                    Label("Deterministic transaction check", systemImage: "checkmark.shield")
-                    Label("On-device model extraction", systemImage: "apple.intelligence")
-                    Label("Evidence validation before save", systemImage: "text.magnifyingglass")
+                            DirectionBHairlineRule()
+
+                            TextEditor(text: $alertBody)
+                                .frame(minHeight: 160)
+                                .scrollContentBackground(.hidden)
+                                .font(DirectionBFont.monoToken)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .padding(8)
+                                .accessibilityLabel("Alert body")
+                                .accessibilityIdentifier("manual-body")
+                        }
+                        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+
+                        Text("Use synthetic data while testing. The full alert is saved locally before parsing.")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .padding(.horizontal, 4)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("WHAT HAPPENS")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .padding(.horizontal, 4)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Deterministic transaction check", systemImage: "checkmark.shield")
+                            DirectionBHairlineRule()
+                            Label("On-device model extraction", systemImage: "apple.intelligence")
+                            DirectionBHairlineRule()
+                            Label("Evidence validation before save", systemImage: "text.magnifyingglass")
+                        }
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
+                    }
                 }
+                .padding(16)
             }
+            .directionBCanvas()
             .navigationTitle("Import Alert")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -70,18 +104,35 @@ struct ManualAlertImportView: View {
     private func importAlert() async {
         isImporting = true
         defer { isImporting = false }
-        do {
-            let service = AlertIngestionService(context: modelContext)
-            let receipt = try await service.ingest(
-                body: alertBody,
-                sender: sender.isEmpty ? nil : sender,
-                receivedAt: .now,
-                sourceApplication: "Pocket Financer",
-                origin: .manual
-            )
-            resultMessage = receipt.safeDialog
-        } catch {
-            resultMessage = "The alert could not be saved. Please try again."
+        let sessionToken = liveEngine?.beginSession()
+        let task = Task { @MainActor in
+            do {
+                let service = AlertIngestionService(
+                    context: modelContext,
+                    liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
+                )
+                let receipt = try await service.ingest(
+                    body: alertBody,
+                    sender: sender.isEmpty ? nil : sender,
+                    receivedAt: .now,
+                    sourceApplication: "Pocket Financer",
+                    origin: .manual
+                )
+                resultMessage = receipt.safeDialog
+            } catch {
+                resultMessage = "The alert could not be saved. Please try again."
+            }
+        }
+        if let sessionToken {
+            liveEngine?.registerTask(task, for: sessionToken)
+        }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if let sessionToken {
+            liveEngine?.finishSession(sessionToken)
         }
     }
 }

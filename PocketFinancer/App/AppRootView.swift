@@ -6,6 +6,7 @@ struct AppRootView: View {
     @PrimaryCurrencyState private var primaryCurrency
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @State private var liveEngine = LiveEngineCoordinator()
 
     private var drainTrigger: PendingAlertDrainTrigger {
         PendingAlertDrainPolicy.trigger(
@@ -26,11 +27,15 @@ struct AppRootView: View {
                     }
                 }
             }
+            .environment(liveEngine)
 
             if scenePhase != .active {
                 PrivacyShieldView()
                     .zIndex(100)
             }
+        }
+        .sheet(isPresented: $liveEngine.isInspectorPresented) {
+            LiveEngineInspectorSheet(liveEngine: liveEngine)
         }
         .task(id: drainTrigger) {
             guard drainTrigger.mayDrain else { return }
@@ -46,34 +51,46 @@ struct AppRootView: View {
 
     private func drainPendingAlerts() async {
         guard drainTrigger.mayDrain else { return }
-        let service = AlertIngestionService(context: modelContext)
-        // Process bounded batches until fewer than the requested limit complete.
-        // Each operation is independently claimed/fenced, and scene cancellation
-        // stops the loop.
-        while true {
-            guard !Task.isCancelled, drainTrigger.mayDrain else { return }
-            let completed = await service.processPending(limit: 8)
-            if completed < 8 { return }
-            await Task.yield()
+        let sessionToken = liveEngine.beginSession()
+        let task = Task { @MainActor in
+            let service = AlertIngestionService(
+                context: modelContext,
+                liveObserver: liveEngine.makeIngestionObserver(sessionToken: sessionToken)
+            )
+            // Process bounded batches until fewer than the requested limit complete.
+            // Each operation is independently claimed/fenced, and scene cancellation
+            // or user stop cancels the loop.
+            while true {
+                guard !Task.isCancelled, drainTrigger.mayDrain else { return }
+                let completed = await service.processPending(limit: 8)
+                if completed < 8 { return }
+                await Task.yield()
+            }
         }
+        liveEngine.registerTask(task, for: sessionToken)
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        liveEngine.finishSession(sessionToken)
     }
 }
 
 struct PrivacyShieldView: View {
     var body: some View {
         ZStack {
-            Color(.systemBackground)
+            DirectionBColor.canvas
                 .ignoresSafeArea()
 
-            VStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 52, weight: .semibold))
-                    .foregroundStyle(.tint)
+            VStack(spacing: 14) {
+                RamsCounterbalanceMark(size: 56, showsBackground: false)
                 Text("Pocket Financer")
-                    .font(.title2.bold())
+                    .font(DirectionBFont.screenTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Label("Protected while inactive", systemImage: "lock.fill")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.inkMuted)
             }
         }
         .accessibilityElement(children: .combine)
@@ -145,19 +162,76 @@ extension View {
 }
 
 private struct MainTabView: View {
+    @State private var selectedTab: AppTab = .home
+    @State private var timelineJumpDay: HeatmapDayKey?
+    @Query private var reviewTransactions: [Transaction]
+    @Query private var reviewAlerts: [InboxAlert]
+
+    init() {
+        let needsReviewTxRaw = ReviewState.needsReview.rawValue
+        let needsReviewAlertRaw = AlertStatus.needsReview.rawValue
+        _reviewTransactions = Query(
+            filter: #Predicate<Transaction> { $0.reviewStateRawValue == needsReviewTxRaw }
+        )
+        _reviewAlerts = Query(
+            filter: #Predicate<InboxAlert> { $0.statusRawValue == needsReviewAlertRaw }
+        )
+    }
+
+    private var reviewCount: Int {
+        LiveEngineDeduplicator.reviewBadgeCount(
+            reviewTransactionIDs: Set(reviewTransactions.map(\.id)),
+            alerts: reviewAlerts.map { (status: $0.status, transactionID: $0.transactionID) }
+        )
+    }
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house.fill") {
-                HomeView()
+        VStack(spacing: 0) {
+            TabView(selection: $selectedTab) {
+                Tab(
+                    AppTab.home.title,
+                    systemImage: AppTab.home.systemImage(isSelected: selectedTab == .home),
+                    value: .home
+                ) {
+                    HomeView(
+                        onOpenTimeline: { jumpDay in
+                            timelineJumpDay = jumpDay
+                            selectedTab = .transactions
+                        },
+                        onOpenReviewQueue: {
+                            timelineJumpDay = nil
+                            selectedTab = .transactions
+                        }
+                    )
+                    .toolbarVisibility(.hidden, for: .tabBar)
+                }
+
+                Tab(
+                    AppTab.transactions.title,
+                    systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
+                    value: .transactions
+                ) {
+                    TransactionsView(timelineJumpDay: $timelineJumpDay)
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
+
+                Tab(
+                    AppTab.settings.title,
+                    systemImage: AppTab.settings.systemImage(isSelected: selectedTab == .settings),
+                    value: .settings
+                ) {
+                    SettingsView()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: selectedTab) { _, newTab in
+                if newTab != .transactions {
+                    timelineJumpDay = nil
+                }
             }
 
-            Tab("Transactions", systemImage: "list.bullet.rectangle.portrait.fill") {
-                TransactionsView()
-            }
-
-            Tab("Settings", systemImage: "gearshape.fill") {
-                SettingsView()
-            }
+            DirectionBTabBar(selectedTab: $selectedTab, reviewCount: reviewCount)
         }
         .accessibilityIdentifier("main-tab-view")
     }

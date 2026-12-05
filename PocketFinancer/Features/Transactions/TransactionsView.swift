@@ -2,27 +2,55 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+private enum ReviewSheetTarget: Identifiable {
+    case reviewCase(SmsReviewCase, InboxAlert)
+    case transactionEdit(Transaction)
+    case alertDetail(InboxAlert)
+
+    var id: UUID {
+        switch self {
+        case .reviewCase(let reviewCase, _):
+            reviewCase.id
+        case .transactionEdit(let transaction):
+            transaction.id
+        case .alertDetail(let alert):
+            alert.id
+        }
+    }
+}
+
 struct TransactionsView: View {
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
+    @PrimaryCurrencyState private var primaryCurrency
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
     @Query(sort: \Account.name) private var accounts: [Account]
     @Query(sort: \InboxAlert.createdAt, order: .reverse) private var alerts: [InboxAlert]
     @Query(sort: \SmsReviewCase.updatedAt, order: .reverse) private var reviewCases: [SmsReviewCase]
     @Query(sort: \SmsReconstructedResult.createdAt, order: .reverse)
     private var reconstructedResults: [SmsReconstructedResult]
+
+    @Binding private var timelineJumpDay: HeatmapDayKey?
     @State private var searchText = ""
+    @State private var isSearchExpanded = false
+    @FocusState private var isSearchFieldFocused: Bool
+    @State private var directionFilter: TimelineDirectionFilter = .all
     @State private var selectedAccountFilter: TransactionAccountFilter = .all
     @State private var showingManualImport = false
+    @State private var selectedReceiptTransaction: Transaction?
+    @State private var activeReviewTarget: ReviewSheetTarget?
 
-    private var shouldShowAccountFilter: Bool {
-        selectedAccountFilter.isActive
-            || TransactionAccountFilter.shouldShowFilter(
-                accounts: accounts,
-                transactions: transactions
-            )
+    init(timelineJumpDay: Binding<HeatmapDayKey?> = .constant(nil)) {
+        _timelineJumpDay = timelineJumpDay
     }
 
-    private var accountFilterOptions: [TransactionAccountFilterOption] {
-        TransactionAccountFilter.options(accounts: accounts, transactions: transactions)
+    private var accountLabelsByID: [UUID: String] {
+        Dictionary(
+            uniqueKeysWithValues: accounts.map { ($0.id, TransactionAccountFilter.displayLabel(for: $0)) }
+        )
+    }
+
+    private var hasUnassignedTransactions: Bool {
+        TransactionAccountFilter.hasUnassignedTransactions(in: transactions)
     }
 
     private var reviewTransactions: [Transaction] {
@@ -34,17 +62,8 @@ struct TransactionsView: View {
         )
     }
 
-    private var confirmedTransactions: [Transaction] {
-        TransactionAccountFilter.filteredTransactions(
-            transactions,
-            reviewState: .confirmed,
-            accountFilter: selectedAccountFilter,
-            searchText: searchText
-        )
-    }
-
     private var reviewAlerts: [InboxAlert] {
-        guard !selectedAccountFilter.isActive else { return [] }
+        guard !selectedAccountFilter.isActive, searchText.isEmpty else { return [] }
         let representedTransactionIDs = Set(
             transactions
                 .filter { $0.reviewState == .needsReview }
@@ -52,152 +71,90 @@ struct TransactionsView: View {
         )
         return alerts.filter { alert in
             let hasRepresentedTransaction = alert.transactionID.map(representedTransactionIDs.contains) ?? false
-            guard alert.status == .needsReview && !hasRepresentedTransaction else { return false }
-            guard !searchText.isEmpty else { return true }
-            let preview = reviewPreview(for: alert)
-            return alert.sender.localizedCaseInsensitiveContains(searchText)
-                || (preview.counterparty?.localizedCaseInsensitiveContains(searchText) ?? false)
-                || (preview.accountReference?.localizedCaseInsensitiveContains(searchText) ?? false)
+            return alert.status == .needsReview && !hasRepresentedTransaction
         }
     }
 
+    private var confirmedTransactions: [Transaction] {
+        transactions.filter { $0.reviewState == .confirmed }
+    }
+
+    private var timelineSections: [TimelineDaySection] {
+        let labels = accountLabelsByID
+        let entries = confirmedTransactions.map { transaction in
+            let resolvedLabel = transaction.accountID.flatMap { labels[$0] } ?? transaction.accountLabel
+            return TimelineLedgerEntry(
+                id: transaction.id,
+                amountMinorUnits: transaction.amountMinorUnits,
+                currencyCode: transaction.currencyCode,
+                direction: transaction.direction,
+                merchant: transaction.merchant,
+                accountID: transaction.accountID,
+                accountLabel: resolvedLabel,
+                occurredAt: transaction.occurredAt
+            )
+        }
+        return TimelineLedgerBuilder.filterAndGroup(
+            entries: entries,
+            directionFilter: directionFilter,
+            accountFilter: selectedAccountFilter,
+            searchText: searchText,
+            primaryCurrencyCode: primaryCurrency.currentCode
+        )
+    }
+
+    private var activeLiveAlert: LiveEngineActiveAlert? {
+        guard searchText.isEmpty, !selectedAccountFilter.isActive, directionFilter == .all else { return nil }
+        return liveEngine?.activeAlert
+    }
+
     private var processingAlerts: [InboxAlert] {
-        guard searchText.isEmpty, !selectedAccountFilter.isActive else { return [] }
-        return alerts.filter { $0.status == .pending || $0.status == .processing }
+        guard searchText.isEmpty, !selectedAccountFilter.isActive, directionFilter == .all else { return [] }
+        return LiveEngineDeduplicator.deduplicatedQueuedAlerts(
+            alerts,
+            activeAlertID: liveEngine?.activeAlert?.alertID
+        )
+    }
+
+    private var showPinnedReviewQueue: Bool {
+        searchText.isEmpty && (!reviewTransactions.isEmpty || !reviewAlerts.isEmpty)
     }
 
     private var hasVisibleContent: Bool {
-        !reviewTransactions.isEmpty
-            || !reviewAlerts.isEmpty
+        activeLiveAlert != nil
             || !processingAlerts.isEmpty
-            || !confirmedTransactions.isEmpty
+            || showPinnedReviewQueue
+            || !timelineSections.isEmpty
     }
 
-    private var emptyState: TransactionEmptyState {
-        TransactionAccountFilter.emptyState(
-            accountFilter: selectedAccountFilter,
-            searchText: searchText,
-            accounts: accounts
-        )
+    private var confirmedTransactionLookup: [UUID: Transaction] {
+        Dictionary(uniqueKeysWithValues: confirmedTransactions.map { ($0.id, $0) })
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !hasVisibleContent {
-                    EmptyStateView(
-                        systemImage: "text.document",
-                        title: emptyState.title,
-                        detail: emptyState.detail,
-                        actionTitle: emptyState.actionTitle,
-                        actionAccessibilityIdentifier: "reset-account-filter-empty-state",
-                        action: selectedAccountFilter.isActive
-                            ? { selectedAccountFilter = .all }
-                            : nil
-                    )
-                } else {
-                    List {
-                        if !processingAlerts.isEmpty {
-                            Section("Processing") {
-                                ForEach(processingAlerts) { alert in
-                                    NavigationLink {
-                                        AlertProcessingDetailView(alert: alert)
-                                    } label: {
-                                        AlertQueueRow(alert: alert)
-                                    }
-                                }
-                            }
-                        }
+            VStack(spacing: 0) {
+                stickyTopChrome
+                DirectionBHairlineRule()
 
-                        if !reviewTransactions.isEmpty || !reviewAlerts.isEmpty {
-                            Section("Needs Review") {
-                                ForEach(reviewTransactions) { transaction in
-                                    NavigationLink {
-                                        TransactionDetailView(transaction: transaction)
-                                    } label: {
-                                        ReviewTransactionRow(transaction: transaction)
-                                    }
-                                }
-
-                                ForEach(reviewAlerts) { alert in
-                                    let reviewCase = activeReviewCase(for: alert)
-                                    let preview = reviewPreview(for: alert, reviewCase: reviewCase)
-                                    NavigationLink {
-                                        if let reviewCase {
-                                            ReviewCorrectionView(
-                                                reviewCase: reviewCase,
-                                                sourceAlert: alert
-                                            )
-                                        } else {
-                                            AlertProcessingDetailView(alert: alert)
-                                        }
-                                    } label: {
-                                        NeedsReviewAlertRow(alert: alert, preview: preview)
-                                    }
-                                    .accessibilityIdentifier(
-                                        "needs-review-alert-\(alert.id.uuidString.lowercased())"
-                                    )
-                                }
-                            }
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            pinnedActiveSection
+                            timelineBodySection
                         }
-
-                        if !confirmedTransactions.isEmpty {
-                            Section("Transactions") {
-                                ForEach(confirmedTransactions) { transaction in
-                                    NavigationLink {
-                                        TransactionDetailView(transaction: transaction)
-                                    } label: {
-                                        TransactionRow(transaction: transaction)
-                                    }
-                                }
-                            }
-                        }
+                        .padding(.bottom, 24)
                     }
-                    .listStyle(.insetGrouped)
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if selectedAccountFilter.isActive {
-                    activeFilterBanner
-                }
-            }
-            .navigationTitle("Transactions")
-            .searchable(text: $searchText, prompt: "Merchant or account")
-            .toolbar {
-                if shouldShowAccountFilter {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Picker("Filter by Account", selection: $selectedAccountFilter) {
-                                ForEach(accountFilterOptions) { option in
-                                    Label(option.title, systemImage: option.systemImage)
-                                        .tag(option.filter)
-                                }
-                            }
-                        } label: {
-                            Label(
-                                "Filter by Account",
-                                systemImage: selectedAccountFilter.isActive
-                                    ? "line.3.horizontal.decrease.circle.fill"
-                                    : "line.3.horizontal.decrease.circle"
-                            )
-                        }
-                        .tint(selectedAccountFilter.isActive ? .accentColor : nil)
-                        .accessibilityIdentifier("account-filter-menu")
-                        .accessibilityValue(
-                            selectedAccountFilter.activeLabel(accounts: accounts) ?? "All Accounts"
-                        )
+                    .onAppear {
+                        applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
+                    }
+                    .onChange(of: timelineJumpDay) { _, _ in
+                        applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
                     }
                 }
-
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingManualImport = true
-                    } label: {
-                        Label("Import Alert", systemImage: "plus")
-                    }
-                    .accessibilityIdentifier("import-alert-button")
-                }
             }
+            .directionBCanvas()
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .onChange(of: accounts.map(\.id)) { _, accountIDs in
                 if case .account(let selectedID) = selectedAccountFilter,
                     !accountIDs.contains(selectedID)
@@ -208,44 +165,433 @@ struct TransactionsView: View {
             .sheet(isPresented: $showingManualImport) {
                 ManualAlertImportView()
             }
+            .sheet(item: $selectedReceiptTransaction) { transaction in
+                VerifiedLedgerReceiptSheet(transaction: transaction)
+            }
+            .sheet(item: $activeReviewTarget) { target in
+                switch target {
+                case .reviewCase(let reviewCase, let alert):
+                    UnifiedGroundedEditorSheet(
+                        entryPoint: .review(
+                            reviewCase: reviewCase,
+                            sourceAlert: alert,
+                            onFinished: {}
+                        )
+                    )
+                case .transactionEdit(let transaction):
+                    VerifiedLedgerReceiptSheet(transaction: transaction)
+                case .alertDetail(let alert):
+                    NavigationStack {
+                        AlertProcessingDetailView(alert: alert)
+                    }
+                }
+            }
         }
     }
 
-    private var activeFilterBanner: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: selectedAccountFilter.activeSystemImage(accounts: accounts))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tint)
-                Text(selectedAccountFilter.activeLabel(accounts: accounts) ?? "Account")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                Button {
-                    selectedAccountFilter = .all
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Clear account filter")
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("clear-account-filter-button")
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 8)
-            .padding(.vertical, 6)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 1)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("active-account-filter-pill")
+    private var stickyTopChrome: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if isSearchExpanded {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DirectionBColor.inkMuted)
 
-            Spacer(minLength: 0)
+                    TextField("Merchant, amount, account…", text: $searchText)
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .focused($isSearchFieldFocused)
+                        .submitLabel(.search)
+                        .accessibilityIdentifier("transactions-search-field")
+
+                    Button {
+                        searchText = ""
+                        isSearchExpanded = false
+                        isSearchFieldFocused = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close Search")
+                    .accessibilityIdentifier("transactions-search-close-button")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+            } else {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Transactions")
+                            .font(DirectionBFont.cardTitle)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text("CHRONOLOGICAL TIMELINE")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("transactions-header")
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        isSearchExpanded = true
+                        isSearchFieldFocused = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                DirectionBColor.surface,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Search Transactions")
+                    .accessibilityIdentifier("transactions-search-button")
+
+                    Button {
+                        showingManualImport = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Import")
+                                .font(DirectionBFont.caption.weight(.medium))
+                        }
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(
+                            DirectionBColor.surface,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Import Alert")
+                    .accessibilityIdentifier("import-alert-button")
+                }
+            }
+
+            filterStrip
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(DirectionBColor.canvas)
+    }
+
+    private var filterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(TimelineDirectionFilter.allCases) { option in
+                    filterPill(
+                        title: option.title,
+                        isSelected: directionFilter == option,
+                        identifier: "timeline-filter-dir-\(option.rawValue)"
+                    ) {
+                        directionFilter = option
+                    }
+                }
+
+                DirectionBHairlineRule(axis: .vertical, color: DirectionBColor.ruleStrong)
+                    .frame(height: 16)
+                    .padding(.horizontal, 2)
+
+                filterPill(
+                    title: "All Accounts",
+                    isSelected: selectedAccountFilter == .all,
+                    identifier: "timeline-filter-account-all"
+                ) {
+                    selectedAccountFilter = .all
+                }
+
+                ForEach(accounts) { account in
+                    let filter = TransactionAccountFilter.account(account.id)
+                    filterPill(
+                        title: TransactionAccountFilter.displayLabel(for: account),
+                        isSelected: selectedAccountFilter == filter,
+                        identifier: "timeline-filter-account-\(account.id.uuidString.lowercased())"
+                    ) {
+                        selectedAccountFilter = filter
+                    }
+                }
+
+                if hasUnassignedTransactions {
+                    filterPill(
+                        title: "Unassigned",
+                        isSelected: selectedAccountFilter == .unknown,
+                        identifier: "timeline-filter-account-unknown"
+                    ) {
+                        selectedAccountFilter = .unknown
+                    }
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .accessibilityIdentifier("timeline-filter-strip")
+    }
+
+    private func filterPill(
+        title: String,
+        isSelected: Bool,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(isSelected ? DirectionBColor.canvas : DirectionBColor.inkMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    isSelected ? DirectionBColor.inkPrimary : DirectionBColor.surface,
+                    in: Capsule()
+                )
+                .overlay {
+                    if !isSelected {
+                        Capsule()
+                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .directionBSingleLineReadout()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    @ViewBuilder
+    private var pinnedActiveSection: some View {
+        if activeLiveAlert != nil || !processingAlerts.isEmpty || showPinnedReviewQueue {
+            VStack(alignment: .leading, spacing: 12) {
+                if let activeLiveAlert {
+                    LiveProcessingRow(snapshot: activeLiveAlert) {
+                        liveEngine?.presentInspector()
+                    }
+                    .directionBCard(padding: 12, cornerRadius: DirectionBRadius.row)
+                }
+
+                if !processingAlerts.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(processingAlerts.enumerated()), id: \.element.id) { index, alert in
+                            Button {
+                                activeReviewTarget = .alertDetail(alert)
+                            } label: {
+                                AlertQueueRow(alert: alert)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+
+                            if index < processingAlerts.count - 1 {
+                                DirectionBHairlineRule()
+                            }
+                        }
+                    }
+                    .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+                }
+
+                if showPinnedReviewQueue {
+                    pinnedNeedsReviewCard
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+        }
+    }
+
+    private var pinnedNeedsReviewCard: some View {
+        let totalCount = reviewTransactions.count + reviewAlerts.count
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(DirectionBColor.vermilion)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+
+                Text("NEEDS REVIEW (\(totalCount))")
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(DirectionBColor.vermilion)
+
+                Spacer(minLength: 8)
+
+                Text("Tap to ground")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(DirectionBColor.vermilionSoft)
+
+            DirectionBHairlineRule()
+
+            ForEach(Array(reviewTransactions.enumerated()), id: \.element.id) { index, transaction in
+                Button {
+                    activeReviewTarget = .transactionEdit(transaction)
+                } label: {
+                    ReviewTransactionRow(transaction: transaction)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+
+                if index < reviewTransactions.count - 1 || !reviewAlerts.isEmpty {
+                    DirectionBHairlineRule()
+                }
+            }
+
+            ForEach(Array(reviewAlerts.enumerated()), id: \.element.id) { index, alert in
+                let reviewCase = activeReviewCase(for: alert)
+                let preview = reviewPreview(for: alert, reviewCase: reviewCase)
+                Button {
+                    if let reviewCase {
+                        activeReviewTarget = .reviewCase(reviewCase, alert)
+                    } else {
+                        activeReviewTarget = .alertDetail(alert)
+                    }
+                } label: {
+                    NeedsReviewAlertRow(alert: alert, preview: preview)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("needs-review-alert-\(alert.id.uuidString.lowercased())")
+
+                if index < reviewAlerts.count - 1 {
+                    DirectionBHairlineRule()
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+        )
+        .background(
+            DirectionBColor.surface,
+            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+        )
+        .accessibilityIdentifier("transactions-needs-review-card")
+    }
+
+    @ViewBuilder
+    private var timelineBodySection: some View {
+        let sections = timelineSections
+        let lookup = confirmedTransactionLookup
+
+        if !hasVisibleContent {
+            timelineEmptyState
+                .padding(.horizontal, 16)
+                .padding(.top, 28)
+        } else if sections.isEmpty {
+            if !searchText.isEmpty || selectedAccountFilter.isActive || directionFilter != .all {
+                timelineEmptyState
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 0) {
+                        TimelineDateHeaderBand(
+                            section: section,
+                            isJumpTarget: timelineJumpDay == section.dayKey
+                        )
+                        .id(section.dayKey)
+
+                        ZStack(alignment: .topLeading) {
+                            Rectangle()
+                                .fill(DirectionBColor.ruleStrong)
+                                .frame(width: 1)
+                                .padding(.leading, 41.5)
+                                .padding(.vertical, 22)
+                                .accessibilityHidden(true)
+
+                            VStack(spacing: 8) {
+                                ForEach(section.entries) { entry in
+                                    TimelineEntryCardRow(entry: entry) {
+                                        if let transaction = lookup[entry.id] {
+                                            selectedReceiptTransaction = transaction
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    private var timelineEmptyState: some View {
+        let isFiltered =
+            !searchText.isEmpty || selectedAccountFilter.isActive || directionFilter != .all
+        return VStack(spacing: 10) {
+            Text(isFiltered ? "No matching transactions" : "No transactions yet")
+                .font(DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+
+            Text(
+                isFiltered
+                    ? "Try clearing your search, direction, or account filter."
+                    : "Use + Import to test a synthetic alert or connect Shortcuts."
+            )
+            .font(DirectionBFont.caption)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .multilineTextAlignment(.center)
+
+            if isFiltered {
+                Button {
+                    searchText = ""
+                    directionFilter = .all
+                    selectedAccountFilter = .all
+                } label: {
+                    Text("Reset Filters")
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(DirectionBColor.canvas)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(DirectionBColor.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+                .accessibilityIdentifier("reset-account-filter-empty-state")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+        .padding(.horizontal, 16)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+    }
+
+    private func applyTimelineJumpIfNeeded(scrollProxy: ScrollViewProxy) {
+        guard let targetDay = timelineJumpDay else { return }
+        searchText = ""
+        isSearchExpanded = false
+        directionFilter = .all
+        selectedAccountFilter = .all
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.easeOut(duration: 0.2)) {
+                scrollProxy.scrollTo(targetDay, anchor: .top)
+            }
+        }
     }
 
     private func activeReviewCase(for alert: InboxAlert) -> SmsReviewCase? {
@@ -273,6 +619,140 @@ struct TransactionsView: View {
             resultJSON: resultJSON,
             reasonCodes: reasonCodes
         )
+    }
+}
+
+private struct TimelineDateHeaderBand: View {
+    let section: TimelineDaySection
+    let isJumpTarget: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DirectionBHairlineRule()
+
+            HStack(spacing: 0) {
+                if isJumpTarget {
+                    Rectangle()
+                        .fill(DirectionBColor.vermilion)
+                        .frame(width: 3)
+                }
+
+                HStack(spacing: 8) {
+                    Text(isJumpTarget ? "\(section.heading) · JUMPED" : section.heading)
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(isJumpTarget ? DirectionBColor.vermilion : DirectionBColor.inkPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 10) {
+                        ForEach(section.currencyTotals) { total in
+                            if total.inflowMinorUnits > .zero {
+                                Text(
+                                    CashFlowFormatters.signedAmount(
+                                        minorUnits: total.inflowMinorUnits,
+                                        currencyCode: total.currencyCode,
+                                        signed: true
+                                    )
+                                )
+                                .foregroundStyle(DirectionBColor.green)
+                                .directionBSingleLineReadout()
+                            }
+                            if total.outflowMinorUnits > .zero {
+                                Text(
+                                    CashFlowFormatters.signedAmount(
+                                        minorUnits: -total.outflowMinorUnits,
+                                        currencyCode: total.currencyCode,
+                                        signed: true
+                                    )
+                                )
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                                .directionBSingleLineReadout()
+                            }
+                        }
+                    }
+                    .font(DirectionBFont.monoEyebrow)
+                }
+                .padding(.horizontal, isJumpTarget ? 13 : 16)
+                .padding(.vertical, 8)
+            }
+            .background(isJumpTarget ? DirectionBColor.vermilionSoft : DirectionBColor.surfaceRecessed)
+
+            DirectionBHairlineRule()
+        }
+        .accessibilityIdentifier("timeline-day-header-\(section.dayKey.isoString)")
+    }
+}
+
+private struct TimelineEntryCardRow: View {
+    let entry: TimelineLedgerEntry
+    let onTap: () -> Void
+
+    private var isCredit: Bool { entry.direction == .credit }
+
+    private var amountText: String {
+        let signed = isCredit ? Decimal(entry.amountMinorUnits) : -Decimal(entry.amountMinorUnits)
+        return CashFlowFormatters.signedAmount(
+            minorUnits: signed,
+            currencyCode: entry.currencyCode,
+            signed: true
+        )
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isCredit ? DirectionBColor.green : DirectionBColor.vermilion)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+
+                    Text(entry.timeText)
+                        .font(DirectionBFont.monoTimestamp)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    DirectionBColor.canvas,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                )
+                .frame(width: 52)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.merchant)
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .lineLimit(1)
+
+                        Text(entry.accountLabel)
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Text(amountText)
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(isCredit ? DirectionBColor.green : DirectionBColor.inkPrimary)
+                        .directionBSingleLineReadout()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.merchant), \(entry.accountLabel), \(amountText), \(entry.timeText)")
+        .accessibilityIdentifier("timeline-entry-\(entry.id.uuidString.lowercased())")
     }
 }
 
@@ -382,48 +862,34 @@ private struct NeedsReviewAlertRow: View {
     let preview: NeedsReviewPreview
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(
-                systemName: preview.isDuplicateWarning
-                    ? "doc.on.doc.fill"
-                    : "exclamationmark.bubble.fill"
-            )
-            .foregroundStyle(.orange)
-            .frame(width: 24)
-            .padding(.top, 2)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
                     Text(preview.headline)
-                        .font(.headline)
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
                         .lineLimit(1)
-                    Spacer(minLength: 4)
+
                     if let amountText = preview.amountText {
-                        Text(amountText)
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(preview.direction == "credit" ? Color.green : Color.primary)
-                    } else {
-                        Text("Review")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(.orange.opacity(0.14), in: Capsule())
+                        Text("· \(amountText)")
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .directionBSingleLineReadout()
                     }
                 }
 
-                Text(preview.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
                 Text(preview.reasonTitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DirectionBColor.vermilion)
         }
-        .padding(.vertical, 2)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary)
     }
@@ -441,45 +907,40 @@ private struct NeedsReviewAlertRow: View {
 private struct ReviewTransactionRow: View {
     let transaction: Transaction
 
+    private var amountString: String {
+        CurrencyFormatter.string(
+            minorUnits: transaction.amountMinorUnits,
+            currencyCode: transaction.currencyCode
+        )
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(transaction.merchant)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(
-                        CurrencyFormatter.string(
-                            minorUnits: transaction.amountMinorUnits,
-                            currencyCode: transaction.currencyCode
-                        )
-                    )
-                    .font(.headline.monospacedDigit())
-                }
-
-                Text(transaction.accountLabel ?? "Unknown account")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(transaction.merchant)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                     .lineLimit(1)
 
                 Text(transaction.ownerReviewReason)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.vermilion)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(amountString)
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .directionBSingleLineReadout()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DirectionBColor.vermilion)
         }
-        .padding(.vertical, 2)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "Review required, \(transaction.merchant), "
-                + "\(CurrencyFormatter.string(minorUnits: transaction.amountMinorUnits, currencyCode: transaction.currencyCode)), "
-                + "account \(transaction.accountLabel ?? "unknown"), \(transaction.ownerReviewReason)"
-        )
+        .accessibilityLabel("Needs review, \(transaction.merchant), \(amountString), \(transaction.ownerReviewReason)")
         .accessibilityIdentifier("review-required-transaction-\(transaction.id.uuidString.lowercased())")
     }
 }
@@ -501,6 +962,63 @@ extension Transaction {
         case (false, false):
             "Confirm the extracted details before completing review"
         }
+    }
+}
+
+private struct LiveProcessingRow: View {
+    let snapshot: LiveEngineActiveAlert
+    let onInspect: () -> Void
+
+    private var titleText: String {
+        let sender = snapshot.trimmedSender
+        return sender.isEmpty ? "Processing" : "Processing · \(sender)"
+    }
+
+    var body: some View {
+        Button(action: onInspect) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    PulsingVermilionDot(size: 7)
+
+                    Text(titleText)
+                        .font(DirectionBFont.sectionTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    Text("Details →")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            DirectionBColor.vermilionSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .directionBSingleLineReadout()
+                }
+
+                Text(snapshot.body)
+                    .font(DirectionBFont.monoToken)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Text(snapshot.stageSummary)
+                    Spacer(minLength: 8)
+                    Text("100% On-device")
+                }
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(titleText), \(snapshot.stageSummary)")
+        .accessibilityHint("Opens Live Engine Inspector")
+        .accessibilityIdentifier("transactions-live-processing-row")
     }
 }
 
@@ -530,13 +1048,14 @@ private struct AlertQueueRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: alert.status == .needsReview ? "exclamationmark.bubble.fill" : "clock.fill")
-                .foregroundStyle(alert.status == .needsReview ? .orange : .secondary)
+                .foregroundStyle(alert.status == .needsReview ? DirectionBColor.vermilion : DirectionBColor.inkMuted)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.headline)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
             }
             Spacer()
         }
