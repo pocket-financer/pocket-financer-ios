@@ -4,6 +4,7 @@ import XCTest
 
 @testable import PocketFinancer
 
+@MainActor
 final class DirectionBSettingsAndPhase5Tests: XCTestCase {
     func testAppearanceModeRoundTripPersistenceAndColorSchemeMapping() throws {
         let suiteName = "DirectionBPhase5Tests-\(UUID().uuidString)"

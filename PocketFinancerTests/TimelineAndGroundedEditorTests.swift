@@ -4,6 +4,7 @@ import XCTest
 
 @testable import PocketFinancer
 
+@MainActor
 final class TimelineAndGroundedEditorTests: XCTestCase {
     private var fixedCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

@@ -190,7 +190,7 @@ struct SettingsView: View {
                         ForEach(AppAppearanceMode.allCases) { mode in
                             let isSelected = appearance == mode
                             Button {
-                                appearance = mode
+                                $appearance.wrappedValue = mode
                             } label: {
                                 Text(mode.title)
                                     .font(DirectionBFont.monoBadge)
@@ -572,21 +572,23 @@ struct SettingsView: View {
         defer { retrying = false }
         let before = LocalDataService(context: modelContext).diagnostics()
         let sessionToken = liveEngine?.beginSession()
+        let retriedCount = RetryCountBox()
         let task = Task { @MainActor in
             let service = AlertIngestionService(
                 context: modelContext,
                 liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
             )
-            return await service.processPending(limit: 20, includeNeedsReview: true)
+            retriedCount.value = await service.processPending(limit: 20, includeNeedsReview: true)
         }
         if let sessionToken {
             liveEngine?.registerTask(task, for: sessionToken)
         }
-        let retried = await withTaskCancellationHandler {
+        await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
+        let retried = retriedCount.value
         if let sessionToken {
             liveEngine?.finishSession(sessionToken)
         }
@@ -629,6 +631,10 @@ struct SettingsView: View {
             resultMessage = "The local data could not be completely erased. Please try again."
         }
     }
+}
+
+private final class RetryCountBox {
+    var value = 0
 }
 
 private struct DiagnosticRow: View {

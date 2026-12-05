@@ -89,7 +89,7 @@ nonisolated struct TimelineDaySection: Equatable, Identifiable, Sendable {
     var id: HeatmapDayKey { dayKey }
 }
 
-nonisolated enum TimelineLedgerBuilder {
+enum TimelineLedgerBuilder {
     static func filterAndGroup(
         entries: [TimelineLedgerEntry],
         directionFilter: TimelineDirectionFilter,

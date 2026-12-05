@@ -102,7 +102,7 @@ nonisolated enum GroundedWordTokenizer {
     }
 }
 
-nonisolated struct GroundedEditorDraft: Equatable, Sendable {
+struct GroundedEditorDraft: Equatable, Sendable {
     let mode: GroundedEditorMode
     let sourceText: String
     let tokens: [GroundedWordToken]
@@ -754,7 +754,7 @@ nonisolated struct GroundedReviewSubmission: Equatable, Sendable {
     let manualFollowUp: GroundedManualFollowUp?
 }
 
-nonisolated enum GroundedEditorCommandBuilder {
+enum GroundedEditorCommandBuilder {
     static func buildReviewSubmission(
         draft: GroundedEditorDraft,
         details: SmsReviewDetails
