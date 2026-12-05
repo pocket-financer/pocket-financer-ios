@@ -164,6 +164,7 @@ extension View {
 
 private struct MainTabView: View {
     @State private var selectedTab: AppTab = .home
+    @State private var timelineJumpDay: HeatmapDayKey?
     @Query private var reviewTransactions: [Transaction]
     @Query private var reviewAlerts: [InboxAlert]
 
@@ -193,8 +194,17 @@ private struct MainTabView: View {
                     systemImage: AppTab.home.systemImage(isSelected: selectedTab == .home),
                     value: .home
                 ) {
-                    HomeView()
-                        .toolbarVisibility(.hidden, for: .tabBar)
+                    HomeView(
+                        onOpenTimeline: { jumpDay in
+                            timelineJumpDay = jumpDay
+                            selectedTab = .transactions
+                        },
+                        onOpenReviewQueue: {
+                            timelineJumpDay = nil
+                            selectedTab = .transactions
+                        }
+                    )
+                    .toolbarVisibility(.hidden, for: .tabBar)
                 }
 
                 Tab(
@@ -202,7 +212,7 @@ private struct MainTabView: View {
                     systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
                     value: .transactions
                 ) {
-                    TransactionsView()
+                    TransactionsView(timelineJumpDay: $timelineJumpDay)
                         .toolbarVisibility(.hidden, for: .tabBar)
                 }
 
@@ -216,6 +226,11 @@ private struct MainTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: selectedTab) { _, newTab in
+                if newTab != .transactions {
+                    timelineJumpDay = nil
+                }
+            }
 
             DirectionBTabBar(selectedTab: $selectedTab, reviewCount: reviewCount)
         }

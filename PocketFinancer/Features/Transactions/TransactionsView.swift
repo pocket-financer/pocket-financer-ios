@@ -10,9 +10,14 @@ struct TransactionsView: View {
     @Query(sort: \SmsReviewCase.updatedAt, order: .reverse) private var reviewCases: [SmsReviewCase]
     @Query(sort: \SmsReconstructedResult.createdAt, order: .reverse)
     private var reconstructedResults: [SmsReconstructedResult]
+    @Binding private var timelineJumpDay: HeatmapDayKey?
     @State private var searchText = ""
     @State private var selectedAccountFilter: TransactionAccountFilter = .all
     @State private var showingManualImport = false
+
+    init(timelineJumpDay: Binding<HeatmapDayKey?> = .constant(nil)) {
+        _timelineJumpDay = timelineJumpDay
+    }
 
     private var shouldShowAccountFilter: Bool {
         selectedAccountFilter.isActive
@@ -83,6 +88,10 @@ struct TransactionsView: View {
             || !confirmedTransactions.isEmpty
     }
 
+    private var confirmedDayGroups: [TransactionDayGroup] {
+        TransactionDayGroup.build(from: confirmedTransactions)
+    }
+
     private var emptyState: TransactionEmptyState {
         TransactionAccountFilter.emptyState(
             accountFilter: selectedAccountFilter,
@@ -106,72 +115,88 @@ struct TransactionsView: View {
                             : nil
                     )
                 } else {
-                    List {
-                        if let activeLiveAlert {
-                            Section("Processing") {
-                                LiveProcessingRow(snapshot: activeLiveAlert) {
-                                    liveEngine?.presentInspector()
-                                }
-                            }
-                        }
-
-                        if !processingAlerts.isEmpty {
-                            Section(activeLiveAlert == nil ? "Processing" : "Queued") {
-                                ForEach(processingAlerts) { alert in
-                                    NavigationLink {
-                                        AlertProcessingDetailView(alert: alert)
-                                    } label: {
-                                        AlertQueueRow(alert: alert)
+                    ScrollViewReader { scrollProxy in
+                        List {
+                            if let activeLiveAlert {
+                                Section("Processing") {
+                                    LiveProcessingRow(snapshot: activeLiveAlert) {
+                                        liveEngine?.presentInspector()
                                     }
                                 }
                             }
-                        }
 
-                        if !reviewTransactions.isEmpty || !reviewAlerts.isEmpty {
-                            Section("Needs Review") {
-                                ForEach(reviewTransactions) { transaction in
-                                    NavigationLink {
-                                        TransactionDetailView(transaction: transaction)
-                                    } label: {
-                                        ReviewTransactionRow(transaction: transaction)
-                                    }
-                                }
-
-                                ForEach(reviewAlerts) { alert in
-                                    let reviewCase = activeReviewCase(for: alert)
-                                    let preview = reviewPreview(for: alert, reviewCase: reviewCase)
-                                    NavigationLink {
-                                        if let reviewCase {
-                                            ReviewCorrectionView(
-                                                reviewCase: reviewCase,
-                                                sourceAlert: alert
-                                            )
-                                        } else {
+                            if !processingAlerts.isEmpty {
+                                Section(activeLiveAlert == nil ? "Processing" : "Queued") {
+                                    ForEach(processingAlerts) { alert in
+                                        NavigationLink {
                                             AlertProcessingDetailView(alert: alert)
+                                        } label: {
+                                            AlertQueueRow(alert: alert)
                                         }
-                                    } label: {
-                                        NeedsReviewAlertRow(alert: alert, preview: preview)
                                     }
-                                    .accessibilityIdentifier(
-                                        "needs-review-alert-\(alert.id.uuidString.lowercased())"
-                                    )
+                                }
+                            }
+
+                            if !reviewTransactions.isEmpty || !reviewAlerts.isEmpty {
+                                Section("Needs Review") {
+                                    ForEach(reviewTransactions) { transaction in
+                                        NavigationLink {
+                                            TransactionDetailView(transaction: transaction)
+                                        } label: {
+                                            ReviewTransactionRow(transaction: transaction)
+                                        }
+                                    }
+
+                                    ForEach(reviewAlerts) { alert in
+                                        let reviewCase = activeReviewCase(for: alert)
+                                        let preview = reviewPreview(for: alert, reviewCase: reviewCase)
+                                        NavigationLink {
+                                            if let reviewCase {
+                                                ReviewCorrectionView(
+                                                    reviewCase: reviewCase,
+                                                    sourceAlert: alert
+                                                )
+                                            } else {
+                                                AlertProcessingDetailView(alert: alert)
+                                            }
+                                        } label: {
+                                            NeedsReviewAlertRow(alert: alert, preview: preview)
+                                        }
+                                        .accessibilityIdentifier(
+                                            "needs-review-alert-\(alert.id.uuidString.lowercased())"
+                                        )
+                                    }
+                                }
+                            }
+
+                            if !confirmedDayGroups.isEmpty {
+                                ForEach(confirmedDayGroups) { group in
+                                    Section {
+                                        ForEach(group.transactions) { transaction in
+                                            NavigationLink {
+                                                TransactionDetailView(transaction: transaction)
+                                            } label: {
+                                                TransactionRow(transaction: transaction)
+                                            }
+                                        }
+                                    } header: {
+                                        TimelineJumpDateHeader(
+                                            dayKey: group.dayKey,
+                                            isJumpTarget: timelineJumpDay == group.dayKey
+                                        )
+                                        .id(group.dayKey)
+                                    }
                                 }
                             }
                         }
-
-                        if !confirmedTransactions.isEmpty {
-                            Section("Transactions") {
-                                ForEach(confirmedTransactions) { transaction in
-                                    NavigationLink {
-                                        TransactionDetailView(transaction: transaction)
-                                    } label: {
-                                        TransactionRow(transaction: transaction)
-                                    }
-                                }
-                            }
+                        .listStyle(.insetGrouped)
+                        .onAppear {
+                            applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
+                        }
+                        .onChange(of: timelineJumpDay) { _, _ in
+                            applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
                         }
                     }
-                    .listStyle(.insetGrouped)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -264,6 +289,18 @@ struct TransactionsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    private func applyTimelineJumpIfNeeded(scrollProxy: ScrollViewProxy) {
+        guard let targetDay = timelineJumpDay else { return }
+        searchText = ""
+        selectedAccountFilter = .all
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.easeOut(duration: 0.2)) {
+                scrollProxy.scrollTo(targetDay, anchor: .top)
+            }
+        }
     }
 
     private func activeReviewCase(for alert: InboxAlert) -> SmsReviewCase? {
@@ -616,5 +653,70 @@ private struct AlertQueueRow: View {
             }
             Spacer()
         }
+    }
+}
+
+private struct TransactionDayGroup: Identifiable {
+    let dayKey: HeatmapDayKey
+    let transactions: [Transaction]
+
+    var id: HeatmapDayKey { dayKey }
+
+    static func build(from transactions: [Transaction], calendar: Calendar = .current) -> [TransactionDayGroup] {
+        var grouped: [HeatmapDayKey: [Transaction]] = [:]
+        var orderedKeys: [HeatmapDayKey] = []
+
+        for transaction in transactions {
+            let dayKey = HeatmapDayKey(date: transaction.occurredAt, calendar: calendar)
+            if grouped[dayKey] == nil {
+                orderedKeys.append(dayKey)
+            }
+            grouped[dayKey, default: []].append(transaction)
+        }
+
+        return orderedKeys
+            .sorted(by: >)
+            .map { key in
+                TransactionDayGroup(
+                    dayKey: key,
+                    transactions: (grouped[key] ?? []).sorted { $0.occurredAt > $1.occurredAt }
+                )
+            }
+    }
+}
+
+private struct TimelineJumpDateHeader: View {
+    let dayKey: HeatmapDayKey
+    let isJumpTarget: Bool
+
+    private var titleText: String {
+        let todayKey = HeatmapDayKey(date: .now)
+        let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: .now) ?? .now
+        let yesterdayKey = HeatmapDayKey(date: yesterdayDate)
+        let base = CashFlowFormatters.dayHeading(
+            for: dayKey,
+            todayKey: todayKey,
+            yesterdayKey: yesterdayKey
+        )
+        return isJumpTarget ? "\(base) · JUMPED" : base
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if isJumpTarget {
+                Rectangle()
+                    .fill(DirectionBColor.vermilion)
+                    .frame(width: 3)
+            }
+
+            Text(titleText)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(isJumpTarget ? DirectionBColor.vermilion : DirectionBColor.inkMuted)
+                .padding(.horizontal, isJumpTarget ? 10 : 0)
+                .padding(.vertical, isJumpTarget ? 6 : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(isJumpTarget ? DirectionBColor.vermilionSoft : Color.clear)
+        .accessibilityIdentifier("timeline-day-header-\(dayKey.isoString)")
     }
 }

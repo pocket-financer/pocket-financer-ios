@@ -139,13 +139,52 @@ struct HomeView: View {
     @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @PrimaryCurrencyState private var primaryCurrency
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
+    @Query(sort: \Account.name) private var accounts: [Account]
     @Query private var alerts: [InboxAlert]
-    @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
 
-    private var monthlySummary: MonthlyCashFlowSummary {
-        MonthlyCashFlowSummary.build(
-            transactions: transactions,
-            primaryCurrencyCode: primaryCurrency.currentCode
+    @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
+    @State private var heatmapMode: HeatmapMode = .out
+    @State private var selectedDay: HeatmapDayKey?
+    @State private var selectedCurrencyCode: String?
+    @State private var selectedStatementMonth: HeatmapMonthKey?
+    @State private var showingManualImport = false
+
+    private let onOpenTimeline: ((HeatmapDayKey?) -> Void)?
+    private let onOpenReviewQueue: (() -> Void)?
+
+    init(
+        onOpenTimeline: ((HeatmapDayKey?) -> Void)? = nil,
+        onOpenReviewQueue: (() -> Void)? = nil
+    ) {
+        self.onOpenTimeline = onOpenTimeline
+        self.onOpenReviewQueue = onOpenReviewQueue
+    }
+
+    private var verifiedTransactions: [Transaction] {
+        transactions.filter { $0.reviewState == .confirmed }
+    }
+
+    private var heatmapModel: CashFlowHeatmapModel {
+        let accountLabelsByID = Dictionary(
+            uniqueKeysWithValues: accounts.map { ($0.id, TransactionAccountFilter.displayLabel(for: $0)) }
+        )
+        let items = verifiedTransactions.map { transaction in
+            let resolvedLabel = transaction.accountID.flatMap { accountLabelsByID[$0] } ?? transaction.accountLabel
+            return HeatmapTransactionItem(
+                id: transaction.id,
+                amountMinorUnits: transaction.amountMinorUnits,
+                currencyCode: transaction.currencyCode,
+                direction: transaction.direction,
+                merchant: transaction.merchant,
+                accountLabel: resolvedLabel,
+                occurredAt: transaction.occurredAt
+            )
+        }
+        return CashFlowHeatmapModel.build(
+            items: items,
+            knownAccountLabels: Array(accountLabelsByID.values),
+            primaryCurrencyCode: primaryCurrency.currentCode,
+            selectedCurrencyCode: selectedCurrencyCode
         )
     }
 
@@ -153,20 +192,33 @@ struct HomeView: View {
         alerts.count { $0.status == .pending || $0.status == .processing }
     }
 
-    private var pendingCount: Int {
-        let activeID = liveEngine?.activeAlert?.alertID
-        return alerts.count {
-            ($0.status == .pending || $0.status == .processing || $0.status == .needsReview)
-                && $0.id != activeID
-        }
+    private var openReviewCount: Int {
+        let reviewTransactionIDs = Set(
+            transactions
+                .filter { $0.reviewState == .needsReview }
+                .map(\.id)
+        )
+        return LiveEngineDeduplicator.reviewBadgeCount(
+            reviewTransactionIDs: reviewTransactionIDs,
+            alerts: alerts.map { (status: $0.status, transactionID: $0.transactionID) }
+        )
+    }
+
+    private var transactionLookup: [UUID: Transaction] {
+        Dictionary(uniqueKeysWithValues: verifiedTransactions.map { ($0.id, $0) })
     }
 
     var body: some View {
-        let summary = monthlySummary
+        let model = heatmapModel
+        let activityItems = model.activityItems(for: selectedDay)
+        let isJumpDisabled = selectedDay != nil && activityItems.isEmpty
+        let lookup = transactionLookup
 
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    homeHeaderBar
+
                     if let active = liveEngine?.activeAlert {
                         HomeLiveEngineStrip(snapshot: active) {
                             liveEngine?.presentInspector()
@@ -184,72 +236,180 @@ struct HomeView: View {
                         }
                     }
 
-                    MonthlyHeroCard(summary: summary)
-
-                    if !summary.secondaryCurrencies.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Other currencies this month")
-                                .font(.headline)
-                                .foregroundStyle(.secondary)
-
-                            ForEach(summary.secondaryCurrencies) { currencySummary in
-                                CurrencySummaryRow(summary: currencySummary)
-                            }
+                    CashFlowHeatmapCard(
+                        model: model,
+                        mode: $heatmapMode,
+                        selectedDay: $selectedDay,
+                        selectedCurrencyCode: $selectedCurrencyCode,
+                        onSelectMonth: { monthKey in
+                            selectedStatementMonth = monthKey
                         }
-                        .accessibilityIdentifier("monthly-other-currencies")
-                    }
+                    )
 
-                    if pendingCount > 0 {
-                        NavigationLink {
-                            TransactionsView()
-                        } label: {
-                            Label(
-                                "\(pendingCount) alert\(pendingCount == 1 ? "" : "s") need attention",
-                                systemImage: "tray.full.fill"
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.glass)
-                    }
-
-                    CurrentModelStatusView()
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("Recent")
-                                .font(.title2.bold())
-                            Spacer()
-                        }
-
-                        if transactions.isEmpty {
-                            EmptyStateView(
-                                systemImage: CurrencyFormatter.symbolName(for: primaryCurrency.currentCode),
-                                title: "No transactions yet",
-                                detail: "Import a synthetic alert manually or connect the Shortcuts action."
-                            )
-                            .frame(minHeight: 240)
-                        } else {
-                            ForEach(transactions.prefix(5)) { transaction in
-                                NavigationLink {
-                                    TransactionDetailView(transaction: transaction)
-                                } label: {
-                                    TransactionRow(transaction: transaction)
-                                }
-                                .buttonStyle(.plain)
-                                Divider()
-                            }
+                    if openReviewCount > 0 {
+                        HomeNeedsReviewStrip(reviewCount: openReviewCount) {
+                            onOpenReviewQueue?()
                         }
                     }
+
+                    activitySection(
+                        model: model,
+                        activityItems: activityItems,
+                        isJumpDisabled: isJumpDisabled,
+                        lookup: lookup
+                    )
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .navigationTitle("Pocket Financer")
+            .directionBCanvas()
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .onAppear {
                 selectedPrimaryCurrency = primaryCurrency.currentCode
             }
             .onChange(of: primaryCurrency.currentCode) { _, newValue in
                 selectedPrimaryCurrency = newValue
             }
+            .sheet(isPresented: $showingManualImport) {
+                ManualAlertImportView()
+            }
+            .sheet(item: $selectedStatementMonth) { monthKey in
+                MonthlyStatementSheet(statement: model.monthlyStatement(for: monthKey))
+            }
+        }
+    }
+
+    private var homeHeaderBar: some View {
+        HStack(spacing: 10) {
+            RamsCounterbalanceMark(size: 24)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Pocket Financer")
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+
+                Text("ON-DEVICE · \(primaryCurrency.currentCode)")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                showingManualImport = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Alert")
+                        .font(DirectionBFont.caption.weight(.medium))
+                }
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(
+                    DirectionBColor.surface,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Import Alert")
+            .accessibilityIdentifier("home-import-alert-button")
+        }
+    }
+
+    private func activitySection(
+        model: CashFlowHeatmapModel,
+        activityItems: [HeatmapTransactionItem],
+        isJumpDisabled: Bool,
+        lookup: [UUID: Transaction]
+    ) -> some View {
+        let headingText: String
+        if let selectedDay {
+            let dayTitle = CashFlowFormatters.dayHeading(
+                for: selectedDay,
+                todayKey: model.todayKey,
+                yesterdayKey: model.yesterdayKey
+            )
+            headingText = "ENTRIES · \(dayTitle)"
+        } else {
+            headingText = "RECENT ACTIVITY"
+        }
+
+        let jumpTitle: String
+        if let selectedDay, !isJumpDisabled {
+            jumpTitle = "Timeline (\(CashFlowFormatters.shortDayLabel(for: selectedDay)))"
+        } else {
+            jumpTitle = "Timeline"
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(headingText)
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    onOpenTimeline?(isJumpDisabled ? nil : selectedDay)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(jumpTitle)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(isJumpDisabled ? DirectionBColor.inkMuted : DirectionBColor.vermilion)
+                    .opacity(isJumpDisabled ? 0.35 : 1.0)
+                }
+                .buttonStyle(.plain)
+                .disabled(isJumpDisabled)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("home-timeline-jump-button")
+            }
+            .padding(.horizontal, 2)
+
+            VStack(spacing: 0) {
+                if activityItems.isEmpty {
+                    Text(
+                        selectedDay != nil
+                            ? "No verified entries on this day"
+                            : "No verified entries yet"
+                    )
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .accessibilityIdentifier("home-activity-empty")
+                } else {
+                    ForEach(Array(activityItems.enumerated()), id: \.element.id) { index, item in
+                        if let transaction = lookup[item.id] {
+                            NavigationLink {
+                                TransactionDetailView(transaction: transaction)
+                            } label: {
+                                HomeActivityRow(item: item, todayKey: model.todayKey)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            HomeActivityRow(item: item, todayKey: model.todayKey)
+                        }
+
+                        if index < activityItems.count - 1 {
+                            DirectionBHairlineRule()
+                        }
+                    }
+                }
+            }
+            .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
         }
     }
 }
@@ -292,16 +452,97 @@ private struct HomeLiveEngineStrip: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 40)
-        .background(
-            DirectionBColor.surface,
-            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
-                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-        )
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-live-engine-strip")
+    }
+}
+
+private struct HomeNeedsReviewStrip: View {
+    let reviewCount: Int
+    let onReview: () -> Void
+
+    var body: some View {
+        Button(action: onReview) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(DirectionBColor.vermilion)
+                    .frame(width: 9, height: 9)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(reviewCount) alert\(reviewCount == 1 ? "" : "s") need review")
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    Text("Tap words in source alert to ground fields")
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 3) {
+                    Text("Review")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(DirectionBColor.vermilion)
+                .directionBSingleLineReadout()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+        .accessibilityIdentifier("home-needs-review-strip")
+    }
+}
+
+private struct HomeActivityRow: View {
+    let item: HeatmapTransactionItem
+    let todayKey: HeatmapDayKey
+
+    private var subtitleText: String {
+        let account = item.accountLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAccount = (account?.isEmpty == false ? account : nil) ?? "Unassigned"
+        let timeString = CashFlowFormatters.activityTimestamp(for: item, todayKey: todayKey)
+        return "\(resolvedAccount) · \(timeString)"
+    }
+
+    private var amountText: String {
+        let signedValue = item.direction == .credit ? Decimal(item.amountMinorUnits) : -Decimal(item.amountMinorUnits)
+        return CashFlowFormatters.signedAmount(
+            minorUnits: signedValue,
+            currencyCode: item.currencyCode,
+            signed: true
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.merchant)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+
+                Text(subtitleText)
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(amountText)
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(item.direction == .credit ? DirectionBColor.green : DirectionBColor.inkPrimary)
+                .directionBSingleLineReadout()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 
@@ -321,19 +562,20 @@ private struct PrimaryCurrencyConfirmationBanner: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: CurrencyFormatter.symbolName(for: selectedCurrency, filled: true))
-                    .font(.title2)
-                    .foregroundStyle(.orange)
+                    .font(.title3)
+                    .foregroundStyle(DirectionBColor.amber)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Confirm your primary currency")
-                        .font(.headline)
+                        .font(DirectionBFont.cardTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
                     Text(explanation)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -347,162 +589,28 @@ private struct PrimaryCurrencyConfirmationBanner: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("home-primary-currency-picker")
             }
+            .font(DirectionBFont.bodyMedium)
 
             Button(action: onConfirm) {
                 Label("Confirm \(selectedCurrency)", systemImage: "checkmark.circle.fill")
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.canvas)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        DirectionBColor.inkPrimary,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                    )
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
             .accessibilityIdentifier("home-confirm-primary-currency")
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(.orange.opacity(0.14)), in: .rect(cornerRadius: 24))
+        .directionBCard(
+            padding: 16,
+            cornerRadius: DirectionBRadius.card,
+            background: DirectionBColor.surface,
+            borderColor: DirectionBColor.amber
+        )
         .accessibilityIdentifier("primary-currency-confirmation-banner")
-    }
-}
-
-private struct MonthlyHeroCard: View {
-    let summary: MonthlyCashFlowSummary
-
-    private var subtitle: String {
-        if summary.showsFallbackCurrencyAsHero {
-            return "Net cash flow in \(summary.hero.currencyCode) · "
-                + "No \(summary.primaryCurrencyCode) activity this month"
-        }
-        if summary.isMultiCurrency {
-            return "Net cash flow in \(summary.hero.currencyCode) · Kept separate by currency"
-        }
-        return "Net cash flow"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("This month")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Label(
-                    summary.hero.currencyCode,
-                    systemImage: CurrencyFormatter.symbolName(for: summary.hero.currencyCode, filled: true)
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
-                .accessibilityIdentifier("monthly-summary-currency")
-            }
-
-            Text(
-                CurrencyFormatter.string(
-                    minorUnits: summary.hero.netMinorUnits,
-                    currencyCode: summary.hero.currencyCode
-                )
-            )
-            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-            .minimumScaleFactor(0.7)
-
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 20) {
-                SummaryValue(
-                    title: "In",
-                    value: summary.hero.creditsMinorUnits,
-                    currencyCode: summary.hero.currencyCode,
-                    color: .green,
-                    symbol: "arrow.down.left"
-                )
-                Divider().frame(height: 42)
-                SummaryValue(
-                    title: "Out",
-                    value: summary.hero.debitsMinorUnits,
-                    currencyCode: summary.hero.currencyCode,
-                    color: .orange,
-                    symbol: "arrow.up.right"
-                )
-            }
-            .padding(.top, 12)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(.accentColor.opacity(0.10)), in: .rect(cornerRadius: 28))
-        .accessibilityIdentifier("monthly-summary")
-    }
-}
-
-private struct CurrencySummaryRow: View {
-    let summary: MonthlyCurrencySummary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Label(
-                    summary.currencyCode,
-                    systemImage: CurrencyFormatter.symbolName(for: summary.currencyCode, filled: true)
-                )
-                .font(.headline)
-
-                Text("\(summary.transactionCount) transaction\(summary.transactionCount == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Text(
-                    CurrencyFormatter.string(
-                        minorUnits: summary.netMinorUnits,
-                        currencyCode: summary.currencyCode
-                    )
-                )
-                .font(.headline.monospacedDigit())
-            }
-
-            HStack(spacing: 16) {
-                Label(
-                    "In \(CurrencyFormatter.string(minorUnits: summary.creditsMinorUnits, currencyCode: summary.currencyCode))",
-                    systemImage: "arrow.down.left"
-                )
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.green)
-
-                Spacer()
-
-                Label(
-                    "Out \(CurrencyFormatter.string(minorUnits: summary.debitsMinorUnits, currencyCode: summary.currencyCode))",
-                    systemImage: "arrow.up.right"
-                )
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.orange)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("monthly-currency-\(summary.currencyCode)")
-    }
-}
-
-private struct SummaryValue: View {
-    let title: String
-    let value: Decimal
-    let currencyCode: String
-    let color: Color
-    let symbol: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: symbol)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
-            Text(CurrencyFormatter.string(minorUnits: value, currencyCode: currencyCode))
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
