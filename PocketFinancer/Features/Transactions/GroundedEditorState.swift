@@ -31,11 +31,11 @@ nonisolated enum GroundedEditorField: String, CaseIterable, Identifiable, Sendab
         case .merchant:
             "Tap words"
         case .amount:
-            "Tap word"
+            "Tap words"
         case .direction:
             "Tap or set"
         case .account:
-            "Tap word"
+            "Tap words"
         }
     }
 }
@@ -109,9 +109,9 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
 
     var activeField: GroundedEditorField = .merchant
     var merchantTokenIndices: [Int] = []
-    var amountTokenIndex: Int?
+    var amountTokenIndices: [Int] = []
     var directionTokenIndex: Int?
-    var accountTokenIndex: Int?
+    var accountTokenIndices: [Int] = []
 
     var direction: TransactionDirection?
     var currencyCode: String
@@ -133,7 +133,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         if !trimmedCustom.isEmpty {
             return trimmedCustom
         }
-        return merchantTokenIndices.map { tokens[$0].text }.joined(separator: " ")
+        return joinedTokens(merchantTokenIndices)
     }
 
     var resolvedAmountMinorUnits: Int64? {
@@ -151,32 +151,37 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
                 return parsedEvidence
             }
         }
-        if let amountTokenIndex,
-            let parsed = try? SmsExtractorNormalizer.minorUnits(
-                evidenceText: tokens[amountTokenIndex].text,
-                currency: currencyCode
-            ),
-            parsed > 0
-        {
-            return parsed
-        }
-        return nil
+        return parseSelectedAmountMinorUnits()
     }
 
     var amountSpan: UnicodeScalarSpan? {
-        guard let amountTokenIndex else { return nil }
-        let tokenSpan = tokens[amountTokenIndex].span
-        guard
-            let tokenMinor = try? SmsExtractorNormalizer.minorUnits(
-                evidenceText: tokenSpan.text,
-                currency: currencyCode
-            ),
-            tokenMinor > 0
-        else { return nil }
-        if let resolved = resolvedAmountMinorUnits, resolved != tokenMinor {
+        guard !amountTokenIndices.isEmpty, let targetMinor = parseSelectedAmountMinorUnits() else {
             return nil
         }
-        return tokenSpan
+        if let resolved = resolvedAmountMinorUnits, resolved != targetMinor {
+            return nil
+        }
+        if let contiguous = contiguousSpan(for: amountTokenIndices),
+            let contiguousMinor = try? SmsExtractorNormalizer.minorUnits(
+                evidenceText: contiguous.text,
+                currency: currencyCode
+            ),
+            contiguousMinor == targetMinor
+        {
+            return contiguous
+        }
+        for index in amountTokenIndices.sorted() where tokens.indices.contains(index) {
+            let span = tokens[index].span
+            if let tokenMinor = try? SmsExtractorNormalizer.minorUnits(
+                evidenceText: span.text,
+                currency: currencyCode
+            ),
+                tokenMinor == targetMinor
+            {
+                return span
+            }
+        }
+        return nil
     }
 
     var directionSpan: UnicodeScalarSpan? {
@@ -189,51 +194,46 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
     }
 
     var accountSpan: UnicodeScalarSpan? {
-        guard let accountTokenIndex else { return nil }
-        return tokens[accountTokenIndex].span
+        guard !accountTokenIndices.isEmpty else { return nil }
+        if let contiguous = contiguousSpan(for: accountTokenIndices),
+            SmsExtractorNormalizer.normalizeAccount(contiguous.text) != nil
+        {
+            return contiguous
+        }
+        for index in accountTokenIndices.sorted() where tokens.indices.contains(index) {
+            let span = tokens[index].span
+            if SmsExtractorNormalizer.normalizeAccount(span.text) != nil {
+                return span
+            }
+        }
+        return nil
     }
 
     var accountReference: String? {
+        let joined = joinedTokens(accountTokenIndices)
+        if !joined.isEmpty, let normalized = SmsExtractorNormalizer.normalizeAccount(joined) {
+            return normalized
+        }
         guard let accountSpan else { return nil }
         return SmsExtractorNormalizer.normalizeAccount(accountSpan.text)
     }
 
     var merchantSpan: UnicodeScalarSpan? {
-        guard !merchantTokenIndices.isEmpty else { return nil }
-        let sorted = merchantTokenIndices.sorted()
-        guard let first = sorted.first, let last = sorted.last else { return nil }
-        let startScalar = tokens[first].span.startScalar
-        let endScalar = tokens[last].span.endScalar
-        let scalars = sourceText.unicodeScalars
-        guard
-            let lower = scalars.index(scalars.startIndex, offsetBy: startScalar, limitedBy: scalars.endIndex),
-            let upper = scalars.index(scalars.startIndex, offsetBy: endScalar, limitedBy: scalars.endIndex),
-            lower < upper
-        else { return nil }
-        let sliceText = String(scalars[lower..<upper])
-        let joinedTokens = sorted.map { tokens[$0].text }.joined(separator: " ")
-        let normalizedSlice = SmsExtractorNormalizer.normalizeCounterparty(sliceText)
-        let normalizedJoined = SmsExtractorNormalizer.normalizeCounterparty(joinedTokens)
+        guard let slice = contiguousSpan(for: merchantTokenIndices) else { return nil }
         let trimmedCustom = customMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
         guard
-            normalizedSlice != nil,
-            normalizedSlice == normalizedJoined,
+            let normalizedSlice = SmsExtractorNormalizer.normalizeCounterparty(slice.text),
             trimmedCustom.isEmpty
                 || SmsExtractorNormalizer.normalizeCounterparty(trimmedCustom) == normalizedSlice
         else { return nil }
-        return try? UnicodeScalarSpan(
-            source: sourceText,
-            startScalar: startScalar,
-            endScalar: endScalar,
-            text: sliceText
-        )
+        return slice
     }
 
     func owner(forTokenAt index: Int) -> GroundedEditorField? {
         if merchantTokenIndices.contains(index) { return .merchant }
-        if amountTokenIndex == index { return .amount }
+        if amountTokenIndices.contains(index) { return .amount }
         if directionTokenIndex == index { return .direction }
-        if accountTokenIndex == index { return .account }
+        if accountTokenIndices.contains(index) { return .account }
         return nil
     }
 
@@ -246,7 +246,8 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
             if let minor = resolvedAmountMinorUnits {
                 return CurrencyFormatter.string(minorUnits: minor, currencyCode: currencyCode)
             }
-            return field.emptyPlaceholder
+            let rawAmountSelection = joinedTokens(amountTokenIndices)
+            return rawAmountSelection.isEmpty ? field.emptyPlaceholder : rawAmountSelection
         case .direction:
             let dirLabel: String
             switch direction {
@@ -262,10 +263,16 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
             }
             return dirLabel
         case .account:
+            let joined = joinedTokens(accountTokenIndices)
             if let accountReference {
-                return accountReference.contains("@")
+                let suffixLabel = accountReference.contains("@")
                     ? accountReference
                     : "··\(accountReference.suffix(4))"
+                let institution = Self.extractAccountInstitutionWords(from: joined, reference: accountReference)
+                return institution.isEmpty ? suffixLabel : "\(institution) \(suffixLabel)"
+            }
+            if !joined.isEmpty {
+                return joined
             }
             return createNewAccount && !newAccountName.isEmpty ? newAccountName : field.emptyPlaceholder
         }
@@ -283,32 +290,33 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         switch activeField {
         case .merchant:
             clearOtherOwners(for: index, keeping: .merchant)
-            if let existingPos = merchantTokenIndices.firstIndex(of: index) {
-                merchantTokenIndices.remove(at: existingPos)
-            } else {
-                merchantTokenIndices.append(index)
-                merchantTokenIndices.sort()
-            }
-            customMerchant = merchantTokenIndices.map { tokens[$0].text }.joined(separator: " ")
+            toggleIndex(index, in: &merchantTokenIndices)
+            customMerchant = joinedTokens(merchantTokenIndices)
 
         case .amount:
-            if amountTokenIndex == index {
-                amountTokenIndex = nil
-                return
+            if amountTokenIndices.contains(index) {
+                toggleIndex(index, in: &amountTokenIndices)
+            } else {
+                let hasDigits = token.text.contains(where: \.isNumber)
+                let isCurrencyToken = Self.detectCurrencyCode(in: [token.text]) != nil
+                guard hasDigits || isCurrencyToken else {
+                    lastAssignmentError = "Select words containing digits or currency codes for amount."
+                    return
+                }
+                clearOtherOwners(for: index, keeping: .amount)
+                toggleIndex(index, in: &amountTokenIndices)
             }
-            guard
-                let minorUnits = try? SmsExtractorNormalizer.minorUnits(
-                    evidenceText: token.text,
-                    currency: currencyCode
-                ),
-                minorUnits > 0
-            else {
-                lastAssignmentError = "“\(token.text)” is not a valid \(currencyCode) amount."
-                return
+            if let detectedCurrency = Self.detectCurrencyCode(in: amountTokenIndices.map { tokens[$0].text }) {
+                currencyCode = detectedCurrency
             }
-            clearOtherOwners(for: index, keeping: .amount)
-            amountTokenIndex = index
-            customAmountText = CurrencyFormatter.editableMajorUnits(minorUnits: minorUnits, currencyCode: currencyCode)
+            if let minorUnits = parseSelectedAmountMinorUnits() {
+                customAmountText = CurrencyFormatter.editableMajorUnits(
+                    minorUnits: minorUnits,
+                    currencyCode: currencyCode
+                )
+            } else {
+                customAmountText = ""
+            }
 
         case .direction:
             if directionTokenIndex == index {
@@ -322,21 +330,9 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
             }
 
         case .account:
-            if accountTokenIndex == index {
-                accountTokenIndex = nil
-                return
-            }
-            guard let normalizedRef = SmsExtractorNormalizer.normalizeAccount(token.text) else {
-                lastAssignmentError = "“\(token.text)” is not a valid account suffix or UPI ID."
-                return
-            }
             clearOtherOwners(for: index, keeping: .account)
-            accountTokenIndex = index
-            applyMatchedOrDefaultAccount(
-                reference: normalizedRef,
-                accounts: accounts,
-                defaultSender: defaultSender
-            )
+            toggleIndex(index, in: &accountTokenIndices)
+            applyMultiWordAccountSelection(accounts: accounts, defaultSender: defaultSender)
         }
     }
 
@@ -345,23 +341,133 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         lastAssignmentError = nil
     }
 
+    private mutating func toggleIndex(_ index: Int, in list: inout [Int]) {
+        if let existingPos = list.firstIndex(of: index) {
+            list.remove(at: existingPos)
+        } else {
+            list.append(index)
+            list.sort()
+        }
+    }
+
     private mutating func clearOtherOwners(for index: Int, keeping field: GroundedEditorField) {
         if field != .merchant {
             merchantTokenIndices.removeAll { $0 == index }
         }
-        if field != .amount, amountTokenIndex == index {
-            amountTokenIndex = nil
+        if field != .amount {
+            amountTokenIndices.removeAll { $0 == index }
         }
         if field != .direction, directionTokenIndex == index {
             directionTokenIndex = nil
         }
-        if field != .account, accountTokenIndex == index {
-            accountTokenIndex = nil
+        if field != .account {
+            accountTokenIndices.removeAll { $0 == index }
+        }
+    }
+
+    private func joinedTokens(_ indices: [Int]) -> String {
+        indices
+            .sorted()
+            .compactMap { tokens.indices.contains($0) ? tokens[$0].text : nil }
+            .joined(separator: " ")
+    }
+
+    private func contiguousSpan(for indices: [Int]) -> UnicodeScalarSpan? {
+        guard !indices.isEmpty else { return nil }
+        let sorted = indices.sorted()
+        guard let first = sorted.first, let last = sorted.last else { return nil }
+        let startScalar = tokens[first].span.startScalar
+        let endScalar = tokens[last].span.endScalar
+        let scalars = sourceText.unicodeScalars
+        guard
+            let lower = scalars.index(scalars.startIndex, offsetBy: startScalar, limitedBy: scalars.endIndex),
+            let upper = scalars.index(scalars.startIndex, offsetBy: endScalar, limitedBy: scalars.endIndex),
+            lower < upper
+        else { return nil }
+        let sliceText = String(scalars[lower..<upper])
+        let joined = joinedTokens(sorted)
+        guard
+            let normalizedSlice = SmsExtractorNormalizer.normalizeCounterparty(sliceText),
+            let normalizedJoined = SmsExtractorNormalizer.normalizeCounterparty(joined),
+            normalizedSlice == normalizedJoined
+        else { return nil }
+        return try? UnicodeScalarSpan(
+            source: sourceText,
+            startScalar: startScalar,
+            endScalar: endScalar,
+            text: sliceText
+        )
+    }
+
+    private func parseSelectedAmountMinorUnits() -> Int64? {
+        guard !amountTokenIndices.isEmpty else { return nil }
+        let joined = joinedTokens(amountTokenIndices)
+        if let minor = try? SmsExtractorNormalizer.minorUnits(evidenceText: joined, currency: currencyCode),
+            minor > 0
+        {
+            return minor
+        }
+        for index in amountTokenIndices.sorted().reversed() where tokens.indices.contains(index) {
+            if let minor = try? SmsExtractorNormalizer.minorUnits(
+                evidenceText: tokens[index].text,
+                currency: currencyCode
+            ),
+                minor > 0
+            {
+                return minor
+            }
+        }
+        return nil
+    }
+
+    private mutating func applyMultiWordAccountSelection(
+        accounts: [Account],
+        defaultSender: String
+    ) {
+        let joined = joinedTokens(accountTokenIndices)
+        guard !joined.isEmpty else {
+            createNewAccount = false
+            selectedAccountID = nil
+            newAccountName = ""
+            newAccountBank = ""
+            newAccountSuffix = ""
+            return
+        }
+
+        if let normalizedRef = accountReference {
+            applyMatchedOrDefaultAccount(
+                reference: normalizedRef,
+                joinedSelection: joined,
+                accounts: accounts,
+                defaultSender: defaultSender
+            )
+            return
+        }
+
+        let institution = Self.extractAccountInstitutionWords(from: joined, reference: nil)
+        guard !institution.isEmpty else { return }
+        let institutionMatches = accounts.filter { account in
+            let label = TransactionAccountFilter.displayLabel(for: account)
+            return label.localizedCaseInsensitiveContains(institution)
+                || account.bank.localizedCaseInsensitiveContains(institution)
+                || account.name.localizedCaseInsensitiveContains(institution)
+        }
+        if institutionMatches.count == 1 {
+            createNewAccount = false
+            selectedAccountID = institutionMatches[0].id
+        } else {
+            createNewAccount = true
+            selectedAccountID = nil
+            newAccountName = institution
+            newAccountBank = institution
+            newAccountKind = joined.lowercased().contains("card") ? .card : .account
+            newAccountSuffix = ""
         }
     }
 
     private mutating func applyMatchedOrDefaultAccount(
         reference: String,
+        joinedSelection: String = "",
         accounts: [Account],
         defaultSender: String
     ) {
@@ -370,16 +476,73 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
             selectedAccountID = matched.id
             return
         }
-        if let selectedAccountID, accounts.contains(where: { $0.id == selectedAccountID }) {
-            return
-        }
         createNewAccount = true
         selectedAccountID = nil
         let isVPA = reference.contains("@")
-        newAccountName = isVPA ? "UPI account \(reference)" : "Account ••\(reference.suffix(4))"
-        newAccountBank = defaultSender.trimmingCharacters(in: .whitespacesAndNewlines)
-        newAccountKind = isVPA ? .account : .card
-        newAccountSuffix = isVPA ? "" : reference
+        let institution = Self.extractAccountInstitutionWords(from: joinedSelection, reference: reference)
+        let resolvedBank = institution.isEmpty
+            ? defaultSender.trimmingCharacters(in: .whitespacesAndNewlines)
+            : institution
+        if isVPA {
+            newAccountName = institution.isEmpty ? "UPI account \(reference)" : "\(institution) \(reference)"
+            newAccountKind = .account
+            newAccountSuffix = ""
+        } else {
+            let prefix = institution.isEmpty ? "Account" : institution
+            newAccountName = "\(prefix) ••\(reference.suffix(4))"
+            newAccountKind = joinedSelection.lowercased().contains("card") ? .card : .account
+            newAccountSuffix = reference
+        }
+        newAccountBank = resolvedBank
+    }
+
+    private static func detectCurrencyCode(in rawTokens: [String]) -> String? {
+        for raw in rawTokens {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let upper = trimmed.uppercased().filter(\.isLetter)
+            if PrimaryCurrencySettings.supportedCodes.contains(upper) {
+                return upper
+            }
+            if trimmed.contains("₹") || upper == "RS" || upper == "INR" {
+                return "INR"
+            }
+            if trimmed.contains("€") {
+                return "EUR"
+            }
+            if trimmed.contains("£") {
+                return "GBP"
+            }
+            if trimmed.contains("¥") {
+                return "JPY"
+            }
+            if trimmed.contains("$") {
+                return "USD"
+            }
+        }
+        return nil
+    }
+
+    private static func extractAccountInstitutionWords(from text: String, reference: String?) -> String {
+        let fillerWords: Set<String> = [
+            "a/c", "ac", "acct", "account", "card", "from", "to", "on", "via", "at", "no", "number", "the",
+        ]
+        let refDigits = reference?.filter { $0.isASCII && $0.isNumber } ?? ""
+        let kept = text.split(whereSeparator: \.isWhitespace).compactMap { substring -> String? in
+            let word = String(substring)
+            let lowered = word.lowercased()
+            if fillerWords.contains(lowered) {
+                return nil
+            }
+            if lowered.contains("@") {
+                return nil
+            }
+            let wordDigits = word.filter { $0.isASCII && $0.isNumber }
+            if !wordDigits.isEmpty && (wordDigits == refDigits || wordDigits.count >= 3) {
+                return nil
+            }
+            return word
+        }
+        return kept.joined(separator: " ")
     }
 
     static func uniqueSuffixMatch(normalizedReference: String, in accounts: [Account]) -> Account? {
@@ -414,7 +577,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         )
 
         if let amountSpan = proposal?.amountSpan ?? retained.slmFields[.amount]?.sourceSpan {
-            draft.amountTokenIndex = matchingTokenIndex(for: amountSpan, in: tokens)
+            draft.amountTokenIndices = matchingTokenIndices(for: amountSpan, in: tokens)
         }
         if let amountMinor = proposal?.amountMinorUnits ?? retained.slmFields[.amount]?.normalizedAmount?.minorUnits {
             draft.customAmountText = CurrencyFormatter.editableMajorUnits(
@@ -431,7 +594,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         }
 
         if let accSpan = proposal?.accountSpan ?? retained.slmFields[.account]?.sourceSpan {
-            draft.accountTokenIndex = matchingTokenIndex(for: accSpan, in: tokens)
+            draft.accountTokenIndices = matchingTokenIndices(for: accSpan, in: tokens)
         }
 
         if let merchSpan = proposal?.counterpartySpan ?? retained.slmFields[.counterparty]?.sourceSpan {
@@ -448,6 +611,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         } else if let ref = proposal?.accountReference ?? retained.slmFields[.account]?.normalizedAccount {
             draft.applyMatchedOrDefaultAccount(
                 reference: ref,
+                joinedSelection: draft.joinedTokens(draft.accountTokenIndices),
                 accounts: accounts,
                 defaultSender: details.sender
             )
@@ -499,7 +663,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
                     || CurrencyFormatter.editableMajorUnits(minorUnits: minor, currencyCode: transaction.currencyCode)
                         == targetMajor
             {
-                draft.amountTokenIndex = token.index
+                draft.amountTokenIndices = [token.index]
                 usedIndices.insert(token.index)
                 break
             }
@@ -522,7 +686,7 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
                 if let ref = SmsExtractorNormalizer.normalizeAccount(token.text),
                     ref.hasSuffix(suffix4) || suffix4.hasSuffix(ref)
                 {
-                    draft.accountTokenIndex = token.index
+                    draft.accountTokenIndices = [token.index]
                     usedIndices.insert(token.index)
                     break
                 }

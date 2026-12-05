@@ -1,12 +1,22 @@
 import Foundation
 import SwiftData
 
-struct StorageDiagnostic: Equatable, Sendable {
+nonisolated struct StorageDiagnostic: Equatable, Sendable {
     let pending: Int
     let needsReview: Int
     let imported: Int
     let rejected: Int
     let duplicates: Int
+
+    static func from(statuses: [AlertStatus]) -> StorageDiagnostic {
+        StorageDiagnostic(
+            pending: statuses.count { $0 == .pending || $0 == .processing },
+            needsReview: statuses.count { $0 == .needsReview },
+            imported: statuses.count { $0 == .imported },
+            rejected: statuses.count { $0 == .rejected },
+            duplicates: statuses.count { $0 == .duplicate }
+        )
+    }
 }
 
 @MainActor
@@ -15,13 +25,7 @@ struct LocalDataService {
 
     func diagnostics() -> StorageDiagnostic {
         let alerts = (try? context.fetch(FetchDescriptor<InboxAlert>())) ?? []
-        return StorageDiagnostic(
-            pending: alerts.count { $0.status == .pending || $0.status == .processing },
-            needsReview: alerts.count { $0.status == .needsReview },
-            imported: alerts.count { $0.status == .imported },
-            rejected: alerts.count { $0.status == .rejected },
-            duplicates: alerts.count { $0.status == .duplicate }
-        )
+        return StorageDiagnostic.from(statuses: alerts.map(\.status))
     }
 
     func eraseAll() throws {

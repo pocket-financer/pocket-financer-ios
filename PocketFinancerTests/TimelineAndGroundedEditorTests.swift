@@ -166,8 +166,8 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertEqual(searchAmount.flatMap(\.entries).map(\.merchant), ["Blinkit"])
     }
 
-    func testGroundedEditorDraftSupportsMultiWordMerchantCrossFieldReassignAndDirectionFallback() {
-        let source = "INR 1,450.00 debited from A/c XX4821 at MTR Lalbagh on 04-Dec."
+    func testGroundedEditorDraftSupportsMultiWordFieldsCrossFieldReassignAndDirectionFallback() {
+        let source = "INR 1,450.00 debited from HDFC A/c XX4821 at MTR Lalbagh on 04-Dec."
         var draft = GroundedEditorDraft(
             mode: .review,
             sourceText: source,
@@ -177,22 +177,24 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         )
 
         draft.activeField = .merchant
-        draft.tapToken(at: 6)
         draft.tapToken(at: 7)
-        XCTAssertEqual(draft.merchantTokenIndices, [6, 7])
+        draft.tapToken(at: 8)
+        XCTAssertEqual(draft.merchantTokenIndices, [7, 8])
         XCTAssertEqual(draft.resolvedMerchant, "MTR Lalbagh")
         XCTAssertEqual(draft.merchantSpan?.text, "MTR Lalbagh")
 
         draft.activeField = .amount
+        draft.tapToken(at: 0)
         draft.tapToken(at: 1)
+        XCTAssertEqual(draft.amountTokenIndices, [0, 1])
         XCTAssertEqual(draft.resolvedAmountMinorUnits, 145_000)
-        XCTAssertEqual(draft.amountSpan?.text, "1,450.00")
+        XCTAssertEqual(draft.amountSpan?.text, "INR 1,450.00")
 
         draft.activeField = .amount
-        draft.tapToken(at: 6)
+        draft.tapToken(at: 7)
         XCTAssertNotNil(draft.lastAssignmentError)
-        XCTAssertEqual(draft.amountTokenIndex, 1)
-        XCTAssertEqual(draft.merchantTokenIndices, [6, 7])
+        XCTAssertEqual(draft.amountTokenIndices, [0, 1])
+        XCTAssertEqual(draft.merchantTokenIndices, [7, 8])
 
         draft.activeField = .direction
         draft.tapToken(at: 2)
@@ -202,17 +204,28 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertEqual(draft.direction, .credit)
 
         draft.activeField = .account
+        draft.tapToken(at: 4)
         draft.tapToken(at: 5)
-        XCTAssertEqual(draft.accountReference, "4821")
-
-        draft.activeField = .account
         draft.tapToken(at: 6)
-        XCTAssertNotNil(draft.lastAssignmentError)
+        XCTAssertEqual(draft.accountTokenIndices, [4, 5, 6])
+        XCTAssertEqual(draft.accountReference, "4821")
+        XCTAssertEqual(draft.accountSpan?.text, "HDFC A/c XX4821")
+        XCTAssertEqual(draft.newAccountBank, "HDFC")
+        XCTAssertEqual(draft.newAccountName, "HDFC ••4821")
 
         draft.activeField = .direction
+        draft.tapToken(at: 7)
+        XCTAssertEqual(draft.directionTokenIndex, 7)
+        XCTAssertFalse(draft.merchantTokenIndices.contains(7))
+
+        draft.activeField = .account
+        draft.tapToken(at: 4)
+        draft.tapToken(at: 5)
         draft.tapToken(at: 6)
-        XCTAssertEqual(draft.directionTokenIndex, 6)
-        XCTAssertFalse(draft.merchantTokenIndices.contains(6))
+        XCTAssertTrue(draft.accountTokenIndices.isEmpty)
+        XCTAssertFalse(draft.createNewAccount)
+        XCTAssertEqual(draft.newAccountName, "")
+        XCTAssertEqual(draft.fieldDisplayValue(for: .account), "Tap words")
     }
 
     func testEditDraftAutoSeedsFromSavedTransactionAndExpandsFallbackWhenSourceMissing() {
@@ -235,9 +248,9 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
 
         let seeded = GroundedEditorDraft.forEdit(transaction: tx, sourceBody: source, accounts: [account])
         XCTAssertFalse(seeded.isManualFallbackExpanded)
-        XCTAssertEqual(seeded.amountTokenIndex, 1)
+        XCTAssertEqual(seeded.amountTokenIndices, [1])
         XCTAssertEqual(seeded.directionTokenIndex, 0)
-        XCTAssertEqual(seeded.accountTokenIndex, 5)
+        XCTAssertEqual(seeded.accountTokenIndices, [5])
         XCTAssertEqual(seeded.merchantTokenIndices, [7, 8])
         XCTAssertEqual(seeded.resolvedAmountMinorUnits, 64_000)
 
@@ -245,6 +258,73 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         XCTAssertTrue(missingSource.isManualFallbackExpanded)
         XCTAssertTrue(missingSource.tokens.isEmpty)
         XCTAssertEqual(missingSource.resolvedMerchant, "Blue Tokai")
+    }
+
+    @MainActor
+    func testMultiWordAmountAndAccountGroundedReviewPersistsToStore() async throws {
+        let restoreCurrency = TestFixtures.usePrimaryCurrency("INR")
+        defer { restoreCurrency() }
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+        let store = SmsProcessingStore(modelContainer: database.container)
+
+        let body = "INR 1,450.00 debited from HDFC A/c *4821 at MTR Lalbagh on 04-Dec."
+        let alert = TestFixtures.makeAlert(body: body, sender: "AX-HDFCBK")
+        context.insert(alert)
+        try context.save()
+
+        let snapshot = try TestFixtures.makeSnapshot(context: context, alert: alert, trigger: "manual")
+        let claim = try await store.claim(operationID: snapshot.operationID, now: TestFixtures.receivedAt)
+        let reviewID = try await store.retainForReview(
+            claim,
+            reasons: ["account_resolution_unresolved"],
+            now: TestFixtures.receivedAt
+        )
+        let details = try await store.loadReviewDetails(reviewCaseID: reviewID)
+
+        var draft = GroundedEditorDraft.forReview(details: details, accounts: [])
+        draft.activeField = .amount
+        draft.tapToken(at: 0)
+        draft.tapToken(at: 1)
+        draft.activeField = .direction
+        draft.tapToken(at: 2)
+        draft.activeField = .account
+        draft.tapToken(at: 4)
+        draft.tapToken(at: 5)
+        draft.tapToken(at: 6)
+        draft.activeField = .merchant
+        draft.tapToken(at: 8)
+        draft.tapToken(at: 9)
+
+        let submission = try GroundedEditorCommandBuilder.buildReviewSubmission(
+            draft: draft,
+            details: details
+        )
+        _ = try await store.resolveReview(
+            ReviewCommand(
+                actionID: UUID(),
+                reviewCaseID: reviewID,
+                expectedRevision: details.reviewRevision,
+                kind: submission.kind,
+                corrections: submission.corrections,
+                retryConfiguration: nil
+            ),
+            now: TestFixtures.receivedAt
+        )
+
+        let verifyContext = ModelContext(database.container)
+        let savedTx = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<Transaction>()).first)
+        XCTAssertEqual(savedTx.amountMinorUnits, 145_000)
+        XCTAssertEqual(savedTx.currencyCode, "INR")
+        XCTAssertEqual(savedTx.direction, .debit)
+        XCTAssertEqual(savedTx.merchant, "MTR Lalbagh")
+        XCTAssertEqual(savedTx.amountEvidenceText, "INR 1,450.00")
+
+        let savedAccount = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<Account>()).first)
+        XCTAssertEqual(savedAccount.bank, "HDFC")
+        XCTAssertEqual(savedAccount.suffix, "4821")
+        XCTAssertEqual(savedAccount.name, "HDFC ••4821")
     }
 
     @MainActor

@@ -172,25 +172,34 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(settingsTab, timeout: 10))
         settingsTab.tap()
 
-        XCTAssertTrue(app.staticTexts["Money and locale"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["On-device intelligence"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["CURRENCY & APPEARANCE"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-appearance-auto"].exists)
+        let darkAppearanceButton = app.buttons["settings-appearance-dark"]
+        XCTAssertTrue(waitForHittable(darkAppearanceButton, timeout: 5))
+        darkAppearanceButton.tap()
+        let autoAppearanceButton = app.buttons["settings-appearance-auto"]
+        XCTAssertTrue(waitForHittable(autoAppearanceButton, timeout: 5))
+        autoAppearanceButton.tap()
+
         let strictToggle = app.switches["settings-strict-span-coordinates"]
-        XCTAssertTrue(strictToggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(scrollToHittable(strictToggle, in: app))
         XCTAssertEqual(strictToggle.value as? String, "0")
-        strictToggle.switches.firstMatch.tap()
-        if strictToggle.value as? String != "1" {
-            strictToggle.tap()
-        }
+        let strictTarget = strictToggle.switches.firstMatch.exists
+            ? strictToggle.switches.firstMatch
+            : strictToggle
+        strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "1")
-        strictToggle.switches.firstMatch.tap()
-        if strictToggle.value as? String != "0" {
-            strictToggle.tap()
-        }
+        strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "0")
-        XCTAssertTrue(reveal(app.staticTexts["Local inbox diagnostics"], in: app))
 
         let eraseButton = app.buttons["erase-all-data"]
-        XCTAssertTrue(reveal(eraseButton, in: app))
+        XCTAssertTrue(scrollToHittable(eraseButton, in: app))
+
+        let diagnosticsToggle = app.buttons["settings-diagnostics-toggle"]
+        XCTAssertTrue(scrollToHittable(diagnosticsToggle, in: app))
+        XCTAssertFalse(app.staticTexts["Local Inbox Diagnostics"].exists)
+        diagnosticsToggle.tap()
+        XCTAssertTrue(reveal(app.staticTexts["Local Inbox Diagnostics"], in: app))
     }
 
     @MainActor

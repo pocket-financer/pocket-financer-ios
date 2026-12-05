@@ -93,29 +93,29 @@ struct StoreBootstrapView: View {
 struct LocalStoreLoadingView: View {
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            RamsCounterbalanceMark(size: 52, showsBackground: false)
 
             VStack(spacing: 8) {
                 Text("Opening protected local data")
-                    .font(.title2.bold())
+                    .font(DirectionBFont.screenTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("store-loading-title")
 
                 Text("Keep this iPhone unlocked while Pocket Financer safely opens its on-device store.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.body)
+                    .foregroundStyle(DirectionBColor.inkMuted)
                     .multilineTextAlignment(.center)
             }
 
             ProgressView()
                 .controlSize(.large)
+                .tint(DirectionBColor.vermilion)
                 .accessibilityLabel("Opening local store")
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .directionBCanvas()
     }
 }
 
@@ -129,53 +129,68 @@ struct LocalStoreUnavailableView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 12) {
                         Image(systemName: "externaldrive.badge.exclamationmark")
-                            .font(.system(size: 48, weight: .semibold))
-                            .foregroundStyle(.orange)
+                            .font(.system(size: 44, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.vermilion)
                             .accessibilityHidden(true)
 
                         Text("Local store unavailable")
-                            .font(.largeTitle.bold())
+                            .font(DirectionBFont.screenTitle)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
                             .accessibilityIdentifier("store-unavailable-title")
 
                         Text(
-                            "Pocket Financer could not open its local database. It did not delete, reset, or replace the existing store. Imports are paused."
+                            "Pocket Financer could not open its local database. It did not delete, reset, "
+                                + "or replace the existing store. Imports are paused."
                         )
-                        .font(.body)
-                        .foregroundStyle(.secondary)
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                         .accessibilityIdentifier("store-unavailable-preservation-message")
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(failureTitle)
-                            .font(.headline)
+                            .font(DirectionBFont.cardTitle)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
                         Text(failureDetail)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(DirectionBFont.body)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+
+                        DirectionBHairlineRule()
+                            .padding(.vertical, 4)
 
                         LabeledContent("Safe code", value: failure.safeCode)
+                            .font(DirectionBFont.monoSmall)
                         LabeledContent("System diagnostic", value: failure.diagnosticCode)
+                            .font(DirectionBFont.monoSmall)
                     }
-                    .padding()
-                    .background(.quaternary, in: .rect(cornerRadius: 18))
+                    .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
 
                     Button(action: retry) {
                         Label("Retry Local Store", systemImage: "arrow.clockwise")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.canvas)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                DirectionBColor.inkPrimary,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("retry-local-store")
 
                     Label(
-                        "Do not delete Pocket Financer if this store contains data you need. Deleting the app also deletes its local data.",
+                        "Do not delete Pocket Financer if this store contains data you need. "
+                            + "Deleting the app also deletes its local data.",
                         systemImage: "exclamationmark.shield"
                     )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
                 }
                 .padding(24)
                 .frame(maxWidth: 620, alignment: .leading)
             }
+            .directionBCanvas()
             .navigationTitle("Pocket Financer")
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -207,7 +222,8 @@ struct LocalStoreUnavailableView: View {
         case .fileProtectionFailed:
             "Pocket Financer paused access because it could not verify the required on-device file protection."
         case .storeOpenFailed:
-            "The existing store was left in place. Retry once the device has enough free space and protected data is available."
+            "The existing store was left in place. Retry once the device has enough free space "
+                + "and protected data is available."
         }
     }
 }

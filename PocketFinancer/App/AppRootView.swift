@@ -80,18 +80,17 @@ struct AppRootView: View {
 struct PrivacyShieldView: View {
     var body: some View {
         ZStack {
-            Color(.systemBackground)
+            DirectionBColor.canvas
                 .ignoresSafeArea()
 
-            VStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 52, weight: .semibold))
-                    .foregroundStyle(.tint)
+            VStack(spacing: 14) {
+                RamsCounterbalanceMark(size: 56, showsBackground: false)
                 Text("Pocket Financer")
-                    .font(.title2.bold())
+                    .font(DirectionBFont.screenTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Label("Protected while inactive", systemImage: "lock.fill")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.inkMuted)
             }
         }
         .accessibilityElement(children: .combine)

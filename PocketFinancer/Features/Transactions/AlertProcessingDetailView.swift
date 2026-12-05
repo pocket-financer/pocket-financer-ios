@@ -134,10 +134,12 @@ struct AlertProcessingDetailView: View {
         if showReviewLink, let reviewCase, reviewCase.state == .open || reviewCase.state == .draft {
             Section("Action needed") {
                 NavigationLink {
-                    ReviewCorrectionView(
-                        reviewCase: reviewCase,
-                        sourceAlert: alert,
-                        onFinished: { dismiss() }
+                    UnifiedGroundedEditorSheet(
+                        entryPoint: .review(
+                            reviewCase: reviewCase,
+                            sourceAlert: alert,
+                            onFinished: { dismiss() }
+                        )
                     )
                 } label: {
                     Label("Review, correct, retry, or reject", systemImage: "checklist")
@@ -149,7 +151,7 @@ struct AlertProcessingDetailView: View {
         if let transaction = acceptedTransaction, transaction.reviewState == .needsReview {
             Section {
                 NavigationLink {
-                    TransactionDetailView(transaction: transaction)
+                    VerifiedLedgerReceiptSheet(transaction: transaction)
                 } label: {
                     Label("Review and confirm saved transaction", systemImage: "checkmark.circle")
                         .font(.headline)

@@ -11,38 +11,44 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             TabView(selection: $page) {
                 OnboardingPage(
+                    showsBrandMark: true,
                     symbol: "lock.shield.fill",
                     title: "Your finances stay yours",
                     subtitle: "Alerts, transactions, and AI processing remain on this iPhone.",
-                    tint: .green
+                    tint: DirectionBColor.green
                 ) {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 14) {
                         PrivacyPoint(symbol: "iphone", text: "No account login or bank connection")
+                        DirectionBHairlineRule()
                         PrivacyPoint(symbol: "icloud.slash", text: "No CloudKit or transaction backup")
+                        DirectionBHairlineRule()
                         PrivacyPoint(symbol: "network.slash", text: "No remote model, tracking, or analytics")
                     }
+                    .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                 }
                 .tag(0)
 
                 OnboardingPage(
+                    showsBrandMark: false,
                     symbol: "apple.intelligence",
                     title: "Understand alerts locally",
                     subtitle:
-                        "Apple's on-device model extracts a draft; Pocket Financer verifies its evidence before saving.",
-                    tint: .purple
+                        "Apple's on-device model extracts a draft; Pocket Financer verifies evidence before saving.",
+                    tint: DirectionBColor.inkPrimary
                 ) {
                     CurrentModelStatusView()
-                        .padding(18)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                        .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                 }
                 .tag(1)
 
                 OnboardingPage(
+                    showsBrandMark: false,
                     symbol: CurrencyFormatter.symbolName(for: primaryCurrency, filled: true),
                     title: "Choose your primary currency",
                     subtitle:
-                        "This is a fallback only when an alert does not name a currency. Explicit source evidence always wins.",
-                    tint: .orange
+                        "This is a fallback only when an alert does not name a currency. "
+                        + "Explicit source evidence always wins.",
+                    tint: DirectionBColor.amber
                 ) {
                     Picker("Primary currency", selection: $primaryCurrency) {
                         ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
@@ -50,28 +56,33 @@ struct OnboardingView: View {
                         }
                     }
                     .pickerStyle(.wheel)
+                    .directionBCard(padding: 8, cornerRadius: DirectionBRadius.card)
                     .accessibilityIdentifier("primary-currency-picker")
                 }
                 .tag(2)
 
                 OnboardingPage(
+                    showsBrandMark: false,
                     symbol: "command",
                     title: "Connect with Shortcuts",
                     subtitle:
-                        "iOS requires you to create the Message automation. Pocket Financer cannot install or read it silently.",
-                    tint: .blue
+                        "iOS requires you to create the Message automation. "
+                        + "Pocket Financer cannot install or read it silently.",
+                    tint: DirectionBColor.vermilion
                 ) {
                     VStack(alignment: .leading, spacing: 14) {
                         AutomationStep(number: 1, text: "Open Shortcuts and create a personal Message automation.")
                         AutomationStep(
                             number: 2,
                             text:
-                                "Use a Message Contains text filter for your bank alerts (such as debited or Rs). Do not add a Sender condition."
+                                "Use a Message Contains text filter for your bank alerts (such as debited or Rs). "
+                                + "Do not add a Sender condition."
                         )
                         AutomationStep(
                             number: 3,
                             text:
-                                "Add Import Transaction Alert. Set Message Body to the incoming message’s Content property once; do not add a second Shortcut Input variable."
+                                "Add Import Transaction Alert. Set Message Body to the incoming message’s "
+                                + "Content property once; do not add a second Shortcut Input variable."
                         )
                         AutomationStep(number: 4, text: "Choose automatic execution when iOS offers it.")
 
@@ -81,9 +92,10 @@ struct OnboardingView: View {
                             .padding(.top, 4)
 
                         Text("You can finish setup later. Manual alert import always remains available.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
                     }
+                    .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                 }
                 .tag(3)
             }
@@ -98,26 +110,26 @@ struct OnboardingView: View {
                 }
             } label: {
                 Text(page < 3 ? "Continue" : "Start Tracking")
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.canvas)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 13)
+                    .background(
+                        DirectionBColor.inkPrimary,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                    )
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.plain)
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
             .accessibilityIdentifier(page < 3 ? "onboarding-continue" : "onboarding-finish")
         }
-        .background {
-            LinearGradient(
-                colors: [.accentColor.opacity(0.10), .clear],
-                startPoint: .topTrailing,
-                endPoint: .center
-            )
-            .ignoresSafeArea()
-        }
+        .directionBCanvas()
     }
 }
 
 private struct OnboardingPage<Content: View>: View {
+    let showsBrandMark: Bool
     let symbol: String
     let title: String
     let subtitle: String
@@ -126,32 +138,36 @@ private struct OnboardingPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
-                Spacer(minLength: 36)
+            VStack(spacing: 22) {
+                Spacer(minLength: 28)
 
-                Image(systemName: symbol)
-                    .font(.system(size: 58, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(width: 112, height: 112)
-                    .glassEffect(.regular.tint(tint.opacity(0.14)), in: Circle())
+                if showsBrandMark {
+                    RamsCounterbalanceMark(size: 56, showsBackground: false)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 38, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 84, height: 84)
+                        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+                }
 
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Text(title)
-                        .font(.largeTitle.bold())
+                        .font(.title.bold())
+                        .foregroundStyle(DirectionBColor.inkPrimary)
                         .multilineTextAlignment(.center)
                     Text(subtitle)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                         .multilineTextAlignment(.center)
                 }
 
                 content
                     .frame(maxWidth: 560)
 
-                Spacer(minLength: 80)
+                Spacer(minLength: 48)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
         }
     }
 }
@@ -162,7 +178,8 @@ private struct PrivacyPoint: View {
 
     var body: some View {
         Label(text, systemImage: symbol)
-            .font(.headline)
+            .font(DirectionBFont.bodyMedium)
+            .foregroundStyle(DirectionBColor.inkPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -174,12 +191,13 @@ struct AutomationStep: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(number)")
-                .font(.caption.bold())
-                .foregroundStyle(.white)
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(DirectionBColor.canvas)
                 .frame(width: 24, height: 24)
-                .background(.tint, in: Circle())
+                .background(DirectionBColor.inkPrimary, in: Circle())
             Text(text)
-                .font(.subheadline)
+                .font(DirectionBFont.body)
+                .foregroundStyle(DirectionBColor.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
