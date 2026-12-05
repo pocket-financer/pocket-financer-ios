@@ -289,12 +289,12 @@ struct GroundedEditorDraft: Equatable, Sendable {
         switch activeField {
         case .merchant:
             clearOtherOwners(for: index, keeping: .merchant)
-            toggleIndex(index, in: &merchantTokenIndices)
+            Self.toggleIndex(index, in: &merchantTokenIndices)
             customMerchant = joinedTokens(merchantTokenIndices)
 
         case .amount:
             if amountTokenIndices.contains(index) {
-                toggleIndex(index, in: &amountTokenIndices)
+                Self.toggleIndex(index, in: &amountTokenIndices)
             } else {
                 let hasDigits = token.text.contains(where: \.isNumber)
                 let isCurrencyToken = Self.detectCurrencyCode(in: [token.text]) != nil
@@ -303,7 +303,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
                     return
                 }
                 clearOtherOwners(for: index, keeping: .amount)
-                toggleIndex(index, in: &amountTokenIndices)
+                Self.toggleIndex(index, in: &amountTokenIndices)
             }
             if let detectedCurrency = Self.detectCurrencyCode(in: amountTokenIndices.map { tokens[$0].text }) {
                 currencyCode = detectedCurrency
@@ -330,7 +330,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
 
         case .account:
             clearOtherOwners(for: index, keeping: .account)
-            toggleIndex(index, in: &accountTokenIndices)
+            Self.toggleIndex(index, in: &accountTokenIndices)
             applyMultiWordAccountSelection(accounts: accounts, defaultSender: defaultSender)
         }
     }
@@ -340,7 +340,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
         lastAssignmentError = nil
     }
 
-    private mutating func toggleIndex(_ index: Int, in list: inout [Int]) {
+    private static func toggleIndex(_ index: Int, in list: inout [Int]) {
         if let existingPos = list.firstIndex(of: index) {
             list.remove(at: existingPos)
         } else {
