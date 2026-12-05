@@ -81,9 +81,8 @@ struct UnifiedGroundedEditorSheet: View {
         let timestampText: String = {
             switch entryPoint {
             case .review(_, _, _):
-                let date = reviewDetails?.retainedEvidence.receiptTimestamp
-                    ?? resolvedSourceAlert?.receivedAt
-                    ?? .now
+                let fallbackDate = resolvedSourceAlert?.receivedAt ?? .now
+                let date = reviewDetails?.retainedEvidence.receiptTimestamp ?? fallbackDate
                 return date.formatted(date: .abbreviated, time: .shortened)
             case .edit(let transaction, _, _, _):
                 return transaction.occurredAt.formatted(date: .abbreviated, time: .shortened)

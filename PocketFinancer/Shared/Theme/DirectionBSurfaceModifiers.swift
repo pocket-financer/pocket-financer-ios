@@ -15,9 +15,12 @@ struct DirectionBCardModifier: ViewModifier {
     let borderColor: Color
     let lineWidth: CGFloat
 
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return content
+        content
             .padding(padding)
             .background(background, in: shape)
             .overlay(
@@ -31,9 +34,12 @@ struct DirectionBRecessedModifier: ViewModifier {
     let borderColor: Color?
     let lineWidth: CGFloat
 
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return content
+        content
             .background(DirectionBColor.surfaceRecessed, in: shape)
             .overlay {
                 if let borderColor {

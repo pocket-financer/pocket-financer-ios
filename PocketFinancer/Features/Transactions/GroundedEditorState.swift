@@ -265,9 +265,8 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         case .account:
             let joined = joinedTokens(accountTokenIndices)
             if let accountReference {
-                let suffixLabel = accountReference.contains("@")
-                    ? accountReference
-                    : "··\(accountReference.suffix(4))"
+                let isVPA = accountReference.contains("@")
+                let suffixLabel = isVPA ? accountReference : "··\(accountReference.suffix(4))"
                 let institution = Self.extractAccountInstitutionWords(from: joined, reference: accountReference)
                 return institution.isEmpty ? suffixLabel : "\(institution) \(suffixLabel)"
             }
@@ -480,9 +479,8 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         selectedAccountID = nil
         let isVPA = reference.contains("@")
         let institution = Self.extractAccountInstitutionWords(from: joinedSelection, reference: reference)
-        let resolvedBank = institution.isEmpty
-            ? defaultSender.trimmingCharacters(in: .whitespacesAndNewlines)
-            : institution
+        let senderBank = defaultSender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedBank = institution.isEmpty ? senderBank : institution
         if isVPA {
             newAccountName = institution.isEmpty ? "UPI account \(reference)" : "\(institution) \(reference)"
             newAccountKind = .account
@@ -565,8 +563,8 @@ nonisolated struct GroundedEditorDraft: Equatable, Sendable {
         let tokens = GroundedWordTokenizer.tokenize(details.rawBody)
         let proposal = details.proposal
         let retained = details.retainedEvidence
-        let currency = proposal?.currency ?? retained.slmFields[.amount]?.normalizedAmount?.currency
-            ?? details.primaryCurrency
+        let fallbackCurrency = retained.slmFields[.amount]?.normalizedAmount?.currency ?? details.primaryCurrency
+        let currency = proposal?.currency ?? fallbackCurrency
 
         var draft = GroundedEditorDraft(
             mode: .review,

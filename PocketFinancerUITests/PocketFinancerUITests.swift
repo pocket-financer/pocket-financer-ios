@@ -184,9 +184,8 @@ final class PocketFinancerUITests: XCTestCase {
         let strictToggle = app.switches["settings-strict-span-coordinates"]
         XCTAssertTrue(scrollToHittable(strictToggle, in: app))
         XCTAssertEqual(strictToggle.value as? String, "0")
-        let strictTarget = strictToggle.switches.firstMatch.exists
-            ? strictToggle.switches.firstMatch
-            : strictToggle
+        let nestedSwitch = strictToggle.switches.firstMatch
+        let strictTarget = nestedSwitch.exists ? nestedSwitch : strictToggle
         strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "1")
         strictTarget.tap()
