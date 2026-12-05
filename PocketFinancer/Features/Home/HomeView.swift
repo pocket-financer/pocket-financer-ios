@@ -147,6 +147,7 @@ struct HomeView: View {
     @State private var selectedDay: HeatmapDayKey?
     @State private var selectedCurrencyCode: String?
     @State private var selectedStatementMonth: HeatmapMonthKey?
+    @State private var selectedReceiptTransaction: Transaction?
     @State private var showingManualImport = false
 
     private let onOpenTimeline: ((HeatmapDayKey?) -> Void)?
@@ -277,6 +278,9 @@ struct HomeView: View {
             .sheet(item: $selectedStatementMonth) { monthKey in
                 MonthlyStatementSheet(statement: model.monthlyStatement(for: monthKey))
             }
+            .sheet(item: $selectedReceiptTransaction) { transaction in
+                VerifiedLedgerReceiptSheet(transaction: transaction)
+            }
         }
     }
 
@@ -393,8 +397,8 @@ struct HomeView: View {
                 } else {
                     ForEach(Array(activityItems.enumerated()), id: \.element.id) { index, item in
                         if let transaction = lookup[item.id] {
-                            NavigationLink {
-                                TransactionDetailView(transaction: transaction)
+                            Button {
+                                selectedReceiptTransaction = transaction
                             } label: {
                                 HomeActivityRow(item: item, todayKey: model.todayKey)
                             }

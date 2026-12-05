@@ -1,0 +1,923 @@
+import Foundation
+import SwiftData
+import SwiftUI
+
+struct UnifiedGroundedEditorSheet: View {
+    enum EntryPoint {
+        case review(reviewCase: SmsReviewCase, sourceAlert: InboxAlert?, onFinished: () -> Void)
+        case edit(transaction: Transaction, sourceAlert: InboxAlert?, onCancel: () -> Void, onSaved: () -> Void)
+    }
+
+    let entryPoint: EntryPoint
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \Account.name) private var accounts: [Account]
+
+    @State private var reviewDetails: SmsReviewDetails?
+    @State private var loadedAlert: InboxAlert?
+    @State private var draft: GroundedEditorDraft?
+    @State private var loading = true
+    @State private var saving = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                headerBar
+                DirectionBHairlineRule()
+
+                if loading {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("Loading saved alert…")
+                            .font(DirectionBFont.body)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let draft {
+                    editorScrollBody(draft)
+                } else {
+                    unavailableReviewBody
+                }
+            }
+            .directionBCanvas()
+            .toolbarVisibility(.hidden, for: .navigationBar)
+            .task {
+                await loadInitialState()
+            }
+            .alert(
+                "Could Not Save",
+                isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
+        .sensitiveSceneCover()
+        .accessibilityIdentifier("unified-grounded-editor-sheet")
+    }
+
+    private var isEditMode: Bool {
+        if case .edit = entryPoint { return true }
+        return false
+    }
+
+    private var resolvedSourceAlert: InboxAlert? {
+        switch entryPoint {
+        case .review(_, let sourceAlert, _):
+            sourceAlert ?? loadedAlert
+        case .edit(_, let sourceAlert, _, _):
+            sourceAlert ?? loadedAlert
+        }
+    }
+
+    private var headerBar: some View {
+        let sender = resolvedSourceAlert?.sender.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let timestampText: String = {
+            switch entryPoint {
+            case .review(_, _, _):
+                let date = reviewDetails?.retainedEvidence.receiptTimestamp
+                    ?? resolvedSourceAlert?.receivedAt
+                    ?? .now
+                return date.formatted(date: .abbreviated, time: .shortened)
+            case .edit(let transaction, _, _, _):
+                return transaction.occurredAt.formatted(date: .abbreviated, time: .shortened)
+            }
+        }()
+
+        let titleLine = !sender.isEmpty && !isEditMode ? "\(sender) · \(timestampText)" : timestampText
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isEditMode ? "EDIT GROUNDED FIELDS · IOS" : "GROUNDED WORD REVIEW")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.vermilion)
+
+                Text(titleLine)
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                handleCancel()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        DirectionBColor.surface,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+            .accessibilityIdentifier("grounded-editor-close-button")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func editorScrollBody(_ currentDraft: GroundedEditorDraft) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                contextBanner
+                fieldSelectorSection(currentDraft)
+                if currentDraft.hasSourceTokens {
+                    sourceWordChipsSection(currentDraft)
+                }
+                manualFallbackSection(currentDraft)
+                footerActions(currentDraft)
+            }
+            .padding(16)
+        }
+    }
+
+    private var contextBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if case .review = entryPoint {
+                let reasonText = reviewReasonSummary
+                (Text("Why review: ")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    + Text(reasonText).foregroundStyle(DirectionBColor.inkMuted))
+                    .font(DirectionBFont.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let resolvedSourceAlert {
+                    NavigationLink {
+                        AlertProcessingDetailView(alert: resolvedSourceAlert, showReviewLink: false)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Processing details")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                    }
+                    .accessibilityIdentifier("open-processing-details")
+                }
+            } else {
+                Text("Select a field below and tap words in the source alert to update this saved transaction.")
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .directionBRecessed(cornerRadius: DirectionBRadius.row)
+    }
+
+    private var reviewReasonSummary: String {
+        guard let details = reviewDetails else { return "Confirm extracted details locally." }
+        if details.duplicateStatus == "possible_duplicate"
+            || details.reasonCodes.contains("duplicate_possible")
+        {
+            return "Possible duplicate within 5 minutes."
+        }
+        if let firstCode = details.reasonCodes.first {
+            return AlertProcessingDiagnostics.presentation(for: firstCode).title
+        }
+        return "Confirm or ground fields in the source alert."
+    }
+
+    private func fieldSelectorSection(_ currentDraft: GroundedEditorDraft) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("1 · SELECT FIELD TO ASSIGN")
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(GroundedEditorField.allCases) { field in
+                    let isSelected = currentDraft.activeField == field
+                    let fieldColor = color(for: field)
+                    Button {
+                        draft?.activeField = field
+                        draft?.lastAssignmentError = nil
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(field.title.uppercased())
+                                .font(DirectionBFont.monoEyebrow)
+                                .foregroundStyle(fieldColor)
+
+                            Text(currentDraft.fieldDisplayValue(for: field))
+                                .font(DirectionBFont.caption.weight(.medium))
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .lineLimit(1)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            DirectionBColor.surface,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? fieldColor : DirectionBColor.rule,
+                                    lineWidth: isSelected ? 1.5 : DirectionBRadius.hairline
+                                )
+                        )
+                        .opacity(isSelected ? 1.0 : 0.8)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("review-field-switch-\(field.rawValue)")
+                }
+            }
+
+            if currentDraft.activeField == .direction {
+                HStack(spacing: 8) {
+                    Text("Tap wording below or set:")
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 2) {
+                        directionPill(.debit, title: "Debit", current: currentDraft.direction)
+                        directionPill(.credit, title: "Credit", current: currentDraft.direction)
+                    }
+                    .padding(2)
+                    .background(
+                        DirectionBColor.canvas,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                    )
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .directionBRecessed(cornerRadius: DirectionBRadius.row)
+            }
+        }
+    }
+
+    private func directionPill(
+        _ target: TransactionDirection,
+        title: String,
+        current: TransactionDirection?
+    ) -> some View {
+        let isSelected = current == target
+        let fillColor = target == .debit ? DirectionBColor.vermilion : DirectionBColor.green
+        let selectedInk = Color(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0)
+        return Button {
+            draft?.setDirection(target)
+        } label: {
+            Text(title)
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(isSelected ? selectedInk : DirectionBColor.inkMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(fillColor)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("review-direction-toggle-\(target.rawValue)")
+    }
+
+    private func sourceWordChipsSection(_ currentDraft: GroundedEditorDraft) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("2 · TAP WORDS IN SOURCE ALERT")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+
+                Spacer(minLength: 8)
+
+                Text("Assigning: \(currentDraft.activeField.title.lowercased())")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(color(for: currentDraft.activeField))
+            }
+
+            GroundedChipFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(currentDraft.tokens) { token in
+                    let owner = currentDraft.owner(forTokenAt: token.index)
+                    let style = chipColors(for: owner)
+                    Button {
+                        draft?.tapToken(
+                            at: token.index,
+                            accounts: accounts,
+                            defaultSender: resolvedSourceAlert?.sender ?? ""
+                        )
+                    } label: {
+                        Text(token.text)
+                            .font(DirectionBFont.monoToken)
+                            .foregroundStyle(style.foreground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                style.background,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(style.border, lineWidth: DirectionBRadius.hairline)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("grounded-word-chip-\(token.index)")
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .directionBCard(
+                padding: 0,
+                cornerRadius: DirectionBRadius.card,
+                background: DirectionBColor.surface,
+                borderColor: DirectionBColor.ruleStrong
+            )
+            .accessibilityIdentifier("review-source-evidence")
+
+            if let assignmentError = currentDraft.lastAssignmentError {
+                Text(assignmentError)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.vermilion)
+                    .accessibilityIdentifier("review-assignment-error")
+            }
+        }
+    }
+
+    private func manualFallbackSection(_ currentDraft: GroundedEditorDraft) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                draft?.isManualFallbackExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Type custom value / Pick saved account")
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                    Spacer(minLength: 8)
+                    Image(systemName: currentDraft.isManualFallbackExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .directionBRecessed(cornerRadius: DirectionBRadius.row)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("editor-manual-fallback-toggle")
+
+            if currentDraft.isManualFallbackExpanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("MERCHANT")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                        TextField(
+                            "Merchant name",
+                            text: binding(\.customMerchant, default: currentDraft.customMerchant)
+                        )
+                        .font(DirectionBFont.body)
+                        .padding(10)
+                        .background(
+                            DirectionBColor.canvas,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                        )
+                        .accessibilityIdentifier("editor-custom-merchant-field")
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("AMOUNT (\(currentDraft.currencyCode))")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                        TextField(
+                            "0.00",
+                            text: binding(\.customAmountText, default: currentDraft.customAmountText)
+                        )
+                        .keyboardType(.decimalPad)
+                        .font(DirectionBFont.monoSmall)
+                        .padding(10)
+                        .background(
+                            DirectionBColor.canvas,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                        )
+                        .accessibilityIdentifier("editor-custom-amount-field")
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("ACCOUNT")
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+
+                        if !accounts.isEmpty {
+                            Picker(
+                                "Account mode",
+                                selection: binding(\.createNewAccount, default: currentDraft.createNewAccount)
+                            ) {
+                                Text("Saved Account").tag(false)
+                                Text("New Account").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        if !currentDraft.createNewAccount && !accounts.isEmpty {
+                            Picker(
+                                "Saved account",
+                                selection: binding(\.selectedAccountID, default: currentDraft.selectedAccountID)
+                            ) {
+                                Text("Select account").tag(nil as UUID?)
+                                ForEach(accounts) { account in
+                                    Text(TransactionAccountFilter.displayLabel(for: account))
+                                        .tag(Optional(account.id))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .accessibilityIdentifier("editor-saved-account-picker")
+                        } else {
+                            TextField(
+                                "Account name (e.g. HDFC ••4821)",
+                                text: binding(\.newAccountName, default: currentDraft.newAccountName)
+                            )
+                            .font(DirectionBFont.body)
+                            .padding(10)
+                            .background(
+                                DirectionBColor.canvas,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                            )
+
+                            HStack(spacing: 8) {
+                                TextField(
+                                    "Bank (optional)",
+                                    text: binding(\.newAccountBank, default: currentDraft.newAccountBank)
+                                )
+                                .font(DirectionBFont.caption)
+                                .padding(10)
+                                .background(
+                                    DirectionBColor.canvas,
+                                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                                )
+
+                                TextField(
+                                    "Last 4 digits",
+                                    text: binding(\.newAccountSuffix, default: currentDraft.newAccountSuffix)
+                                )
+                                .keyboardType(.numberPad)
+                                .font(DirectionBFont.monoSmall)
+                                .padding(10)
+                                .background(
+                                    DirectionBColor.canvas,
+                                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                                )
+                            }
+                        }
+                    }
+                }
+                .directionBCard(padding: 12, cornerRadius: DirectionBRadius.row)
+            }
+        }
+    }
+
+    private func footerActions(_ currentDraft: GroundedEditorDraft) -> some View {
+        HStack(spacing: 10) {
+            if isEditMode {
+                Button {
+                    handleCancel()
+                } label: {
+                    Text("Cancel")
+                        .font(DirectionBFont.caption.weight(.medium))
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    submitEdit(currentDraft)
+                } label: {
+                    Text("Save Corrections")
+                        .font(DirectionBFont.caption.weight(.semibold))
+                        .foregroundStyle(DirectionBColor.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            DirectionBColor.inkPrimary,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(saving)
+                .accessibilityIdentifier("save-transaction-edit")
+            } else {
+                Button {
+                    rejectReviewAlert()
+                } label: {
+                    Text("Not a Transaction")
+                        .font(DirectionBFont.caption.weight(.medium))
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+                }
+                .buttonStyle(.plain)
+                .disabled(saving)
+                .accessibilityIdentifier("review-reject-alert")
+
+                Button {
+                    submitReview(currentDraft)
+                } label: {
+                    Text("Save Grounded Entry")
+                        .font(DirectionBFont.caption.weight(.semibold))
+                        .foregroundStyle(DirectionBColor.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            DirectionBColor.inkPrimary,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(saving)
+                .accessibilityIdentifier("review-confirm-transaction")
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var unavailableReviewBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("The original alert evidence could not be loaded. You can mark it as not a transaction.")
+                .font(DirectionBFont.body)
+                .foregroundStyle(DirectionBColor.inkMuted)
+
+            Button {
+                rejectReviewAlert()
+            } label: {
+                Text("Not a Transaction")
+                    .font(DirectionBFont.caption.weight(.semibold))
+                    .foregroundStyle(DirectionBColor.vermilion)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("review-reject-alert")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func loadInitialState() async {
+        loading = true
+        switch entryPoint {
+        case .review(let reviewCase, let sourceAlert, _):
+            if sourceAlert == nil {
+                let targetID = reviewCase.sourceAlertID
+                var descriptor = FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == targetID })
+                descriptor.fetchLimit = 1
+                loadedAlert = try? modelContext.fetch(descriptor).first
+            }
+            do {
+                let details = try await SmsProcessingStore.shared(for: modelContext.container)
+                    .loadReviewDetails(reviewCaseID: reviewCase.id)
+                reviewDetails = details
+                draft = GroundedEditorDraft.forReview(details: details, accounts: accounts)
+            } catch {
+                reviewDetails = nil
+                draft = nil
+            }
+        case .edit(let transaction, let sourceAlert, _, _):
+            if sourceAlert == nil {
+                let targetID = transaction.sourceAlertID
+                var descriptor = FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == targetID })
+                descriptor.fetchLimit = 1
+                loadedAlert = try? modelContext.fetch(descriptor).first
+            }
+            let body = (sourceAlert ?? loadedAlert)?.rawBody ?? ""
+            draft = GroundedEditorDraft.forEdit(transaction: transaction, sourceBody: body, accounts: accounts)
+        }
+        loading = false
+    }
+
+    private func handleCancel() {
+        switch entryPoint {
+        case .review:
+            dismiss()
+        case .edit(_, _, let onCancel, _):
+            onCancel()
+        }
+    }
+
+    private func submitReview(_ currentDraft: GroundedEditorDraft) {
+        guard !saving else { return }
+        guard case .review(let reviewCase, _, let onFinished) = entryPoint, let details = reviewDetails else {
+            return
+        }
+        let submission: GroundedReviewSubmission
+        do {
+            submission = try GroundedEditorCommandBuilder.buildReviewSubmission(
+                draft: currentDraft,
+                details: details
+            )
+        } catch let error as GroundedEditorSubmissionError {
+            errorMessage = friendlyMessage(for: error)
+            return
+        } catch {
+            errorMessage = "Select the required fields before saving."
+            return
+        }
+
+        saving = true
+        let command = ReviewCommand(
+            actionID: UUID(),
+            reviewCaseID: reviewCase.id,
+            expectedRevision: details.reviewRevision,
+            kind: submission.kind,
+            corrections: submission.corrections,
+            retryConfiguration: nil
+        )
+        let container = modelContext.container
+        let sourceAlertID = details.sourceAlertID
+
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                let store = SmsProcessingStore.shared(for: container)
+                _ = try await store.resolveReview(command)
+
+                if let followUp = submission.manualFollowUp,
+                    let savedTx = try fetchTransaction(sourceAlertID: sourceAlertID),
+                    let accountID = savedTx.accountID
+                {
+                    let followUpCommand = TransactionProjectionEditCommand(
+                        actionID: UUID(),
+                        transactionID: savedTx.id,
+                        expectedRevision: 0,
+                        amountMinorUnits: followUp.amountMinorUnits,
+                        currencyCode: followUp.currencyCode,
+                        direction: followUp.direction,
+                        merchant: followUp.merchant,
+                        accountID: accountID,
+                        occurredAt: savedTx.occurredAt,
+                        corrections: [
+                            SmsFieldCorrection(
+                                field: "counterparty",
+                                classification: .suppliedManualUngroundedValue,
+                                previousRevisionID: nil,
+                                candidateID: nil,
+                                evidence: nil,
+                                scalarEvidence: nil,
+                                newValue: followUp.merchant
+                            )
+                        ]
+                    )
+                    _ = try? await store.editTransactionProjection(followUpCommand)
+                }
+
+                onFinished()
+                dismiss()
+            } catch {
+                errorMessage = "Could not save this grounded entry. Please verify the selected fields and try again."
+            }
+        }
+    }
+
+    private func rejectReviewAlert() {
+        guard !saving else { return }
+        guard case .review(let reviewCase, _, let onFinished) = entryPoint else { return }
+        saving = true
+        let expectedRevision = reviewDetails?.reviewRevision ?? reviewCase.revision
+        let command = ReviewCommand(
+            actionID: UUID(),
+            reviewCaseID: reviewCase.id,
+            expectedRevision: expectedRevision,
+            kind: .reject,
+            corrections: [],
+            retryConfiguration: nil
+        )
+        let container = modelContext.container
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                _ = try await SmsProcessingStore.shared(for: container).resolveReview(command)
+                onFinished()
+                dismiss()
+            } catch {
+                errorMessage = "Could not dismiss this alert. Please try again."
+            }
+        }
+    }
+
+    private func submitEdit(_ currentDraft: GroundedEditorDraft) {
+        guard !saving else { return }
+        guard case .edit(let transaction, _, _, let onSaved) = entryPoint else { return }
+
+        do {
+            let resolvedAccountID = try resolveAccountIDForEdit(currentDraft)
+            let transactionID = transaction.id
+            let revisions = try modelContext.fetch(
+                FetchDescriptor<SmsTransactionRevision>(
+                    predicate: #Predicate { $0.transactionID == transactionID }
+                )
+            )
+            let previous = revisions.filter(\.isCurrentProjection).max { $0.revision < $1.revision }
+            let command = try GroundedEditorCommandBuilder.buildEditCommand(
+                draft: currentDraft,
+                transaction: transaction,
+                resolvedAccountID: resolvedAccountID,
+                previousRevision: previous
+            )
+            saving = true
+            let container = modelContext.container
+            Task { @MainActor in
+                defer { saving = false }
+                do {
+                    _ = try await SmsProcessingStore.shared(for: container)
+                        .editTransactionProjection(command)
+                    onSaved()
+                } catch {
+                    errorMessage = "The correction could not be saved. Your previous entry remains unchanged."
+                }
+            }
+        } catch let error as GroundedEditorSubmissionError {
+            errorMessage = friendlyMessage(for: error)
+        } catch {
+            errorMessage = "Could not prepare corrections for saving."
+        }
+    }
+
+    private func resolveAccountIDForEdit(_ currentDraft: GroundedEditorDraft) throws -> UUID {
+        if !currentDraft.createNewAccount,
+            let selectedID = currentDraft.selectedAccountID,
+            accounts.contains(where: { $0.id == selectedID })
+        {
+            return selectedID
+        }
+        let trimmedName = currentDraft.newAccountName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw GroundedEditorSubmissionError.missingAccount
+        }
+        let trimmedSuffix = currentDraft.newAccountSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSuffix.isEmpty {
+            let valid = (3...8).contains(trimmedSuffix.count) && trimmedSuffix.allSatisfy { $0.isASCII && $0.isNumber }
+            guard valid else { throw GroundedEditorSubmissionError.invalidNewAccountSuffix }
+        }
+        let newAccount = Account(
+            name: trimmedName,
+            bank: currentDraft.newAccountBank.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: currentDraft.newAccountKind,
+            suffix: trimmedSuffix.isEmpty ? nil : trimmedSuffix
+        )
+        modelContext.insert(newAccount)
+        try modelContext.save()
+        return newAccount.id
+    }
+
+    private func fetchTransaction(sourceAlertID: UUID) throws -> Transaction? {
+        var descriptor = FetchDescriptor<Transaction>(
+            predicate: #Predicate { $0.sourceAlertID == sourceAlertID }
+        )
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<GroundedEditorDraft, Value>, default fallback: Value)
+        -> Binding<Value>
+    {
+        Binding(
+            get: { draft?[keyPath: keyPath] ?? fallback },
+            set: { draft?[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func color(for field: GroundedEditorField) -> Color {
+        switch field {
+        case .merchant:
+            DirectionBColor.inkPrimary
+        case .amount:
+            DirectionBColor.vermilion
+        case .direction:
+            DirectionBColor.amber
+        case .account:
+            DirectionBColor.green
+        }
+    }
+
+    private func chipColors(for owner: GroundedEditorField?) -> (foreground: Color, background: Color, border: Color) {
+        let lightText = Color(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0)
+        switch owner {
+        case .merchant:
+            return (DirectionBColor.canvas, DirectionBColor.inkPrimary, DirectionBColor.inkPrimary)
+        case .amount:
+            return (lightText, DirectionBColor.vermilion, DirectionBColor.vermilion)
+        case .direction:
+            return (lightText, DirectionBColor.amber, DirectionBColor.amber)
+        case .account:
+            return (lightText, DirectionBColor.green, DirectionBColor.green)
+        case nil:
+            return (DirectionBColor.inkPrimary, DirectionBColor.canvas, DirectionBColor.rule)
+        }
+    }
+
+    private func friendlyMessage(for error: GroundedEditorSubmissionError) -> String {
+        switch error {
+        case .missingAmount:
+            "Enter or tap a valid positive amount."
+        case .missingGroundedAmountSpan:
+            "Tap the amount word in the source alert to ground this entry."
+        case .missingDirection:
+            "Tap a direction word or choose Debit / Credit."
+        case .missingMerchant:
+            "Tap merchant words or enter a merchant name."
+        case .missingAccount:
+            "Select a saved account or provide a name for a new account."
+        case .invalidNewAccountSuffix:
+            "Last digits must be 3 to 8 digits, or left blank."
+        }
+    }
+}
+
+private struct GroundedChipFlowLayout: Layout {
+    let horizontalSpacing: CGFloat
+    let verticalSpacing: CGFloat
+
+    nonisolated func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var measuredWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            measuredWidth = max(measuredWidth, currentX + size.width)
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+
+        return CGSize(width: proposal.width ?? measuredWidth, height: currentY + rowHeight)
+    }
+
+    nonisolated func placeSubviews(
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+    }
+}
