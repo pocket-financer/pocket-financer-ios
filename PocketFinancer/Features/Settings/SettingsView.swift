@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @AppStorage(AppPreferenceKey.completedOnboarding) private var completedOnboarding = true
     @AppStorage(ExtractionValidationSettings.strictSpanCoordinatesKey)
     private var strictSpanCoordinates = ExtractionValidationSettings.defaultStrictSpanCoordinates
@@ -186,8 +187,25 @@ struct SettingsView: View {
         retrying = true
         defer { retrying = false }
         let before = LocalDataService(context: modelContext).diagnostics()
-        let service = AlertIngestionService(context: modelContext)
-        let retried = await service.processPending(limit: 20, includeNeedsReview: true)
+        let sessionToken = liveEngine?.beginSession()
+        let task = Task { @MainActor in
+            let service = AlertIngestionService(
+                context: modelContext,
+                liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
+            )
+            return await service.processPending(limit: 20, includeNeedsReview: true)
+        }
+        if let sessionToken {
+            liveEngine?.registerTask(task, for: sessionToken)
+        }
+        let retried = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if let sessionToken {
+            liveEngine?.finishSession(sessionToken)
+        }
         let after = LocalDataService(context: modelContext).diagnostics()
         resultMessage = Self.retryStatusMessage(retried: retried, before: before, after: after)
     }
@@ -220,6 +238,7 @@ struct SettingsView: View {
 
     private func eraseAll() {
         do {
+            liveEngine?.resetToIdle()
             try LocalDataService(context: modelContext).eraseAll()
             resultMessage = "All local Pocket Financer data was erased."
         } catch {

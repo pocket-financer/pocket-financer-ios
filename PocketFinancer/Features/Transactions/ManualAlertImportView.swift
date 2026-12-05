@@ -6,6 +6,7 @@ struct ManualAlertImportView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @State private var sender = "AX-HDFCBK"
     @State private var alertBody = sample
     @State private var isImporting = false
@@ -70,18 +71,35 @@ struct ManualAlertImportView: View {
     private func importAlert() async {
         isImporting = true
         defer { isImporting = false }
-        do {
-            let service = AlertIngestionService(context: modelContext)
-            let receipt = try await service.ingest(
-                body: alertBody,
-                sender: sender.isEmpty ? nil : sender,
-                receivedAt: .now,
-                sourceApplication: "Pocket Financer",
-                origin: .manual
-            )
-            resultMessage = receipt.safeDialog
-        } catch {
-            resultMessage = "The alert could not be saved. Please try again."
+        let sessionToken = liveEngine?.beginSession()
+        let task = Task { @MainActor in
+            do {
+                let service = AlertIngestionService(
+                    context: modelContext,
+                    liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
+                )
+                let receipt = try await service.ingest(
+                    body: alertBody,
+                    sender: sender.isEmpty ? nil : sender,
+                    receivedAt: .now,
+                    sourceApplication: "Pocket Financer",
+                    origin: .manual
+                )
+                resultMessage = receipt.safeDialog
+            } catch {
+                resultMessage = "The alert could not be saved. Please try again."
+            }
+        }
+        if let sessionToken {
+            liveEngine?.registerTask(task, for: sessionToken)
+        }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if let sessionToken {
+            liveEngine?.finishSession(sessionToken)
         }
     }
 }

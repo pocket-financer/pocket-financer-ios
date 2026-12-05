@@ -6,6 +6,7 @@ struct AppRootView: View {
     @PrimaryCurrencyState private var primaryCurrency
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @State private var liveEngine = LiveEngineCoordinator()
 
     private var drainTrigger: PendingAlertDrainTrigger {
         PendingAlertDrainPolicy.trigger(
@@ -26,11 +27,15 @@ struct AppRootView: View {
                     }
                 }
             }
+            .environment(liveEngine)
 
             if scenePhase != .active {
                 PrivacyShieldView()
                     .zIndex(100)
             }
+        }
+        .sheet(isPresented: $liveEngine.isInspectorPresented) {
+            LiveEngineInspectorSheet(liveEngine: liveEngine)
         }
         .task(id: drainTrigger) {
             guard drainTrigger.mayDrain else { return }
@@ -46,16 +51,29 @@ struct AppRootView: View {
 
     private func drainPendingAlerts() async {
         guard drainTrigger.mayDrain else { return }
-        let service = AlertIngestionService(context: modelContext)
-        // Process bounded batches until fewer than the requested limit complete.
-        // Each operation is independently claimed/fenced, and scene cancellation
-        // stops the loop.
-        while true {
-            guard !Task.isCancelled, drainTrigger.mayDrain else { return }
-            let completed = await service.processPending(limit: 8)
-            if completed < 8 { return }
-            await Task.yield()
+        let sessionToken = liveEngine.beginSession()
+        let task = Task { @MainActor in
+            let service = AlertIngestionService(
+                context: modelContext,
+                liveObserver: liveEngine.makeIngestionObserver(sessionToken: sessionToken)
+            )
+            // Process bounded batches until fewer than the requested limit complete.
+            // Each operation is independently claimed/fenced, and scene cancellation
+            // or user stop cancels the loop.
+            while true {
+                guard !Task.isCancelled, drainTrigger.mayDrain else { return }
+                let completed = await service.processPending(limit: 8)
+                if completed < 8 { return }
+                await Task.yield()
+            }
         }
+        liveEngine.registerTask(task, for: sessionToken)
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        liveEngine.finishSession(sessionToken)
     }
 }
 
@@ -145,19 +163,61 @@ extension View {
 }
 
 private struct MainTabView: View {
+    @State private var selectedTab: AppTab = .home
+    @Query private var reviewTransactions: [Transaction]
+    @Query private var reviewAlerts: [InboxAlert]
+
+    init() {
+        let needsReviewTxRaw = ReviewState.needsReview.rawValue
+        let needsReviewAlertRaw = AlertStatus.needsReview.rawValue
+        _reviewTransactions = Query(
+            filter: #Predicate<Transaction> { $0.reviewStateRawValue == needsReviewTxRaw }
+        )
+        _reviewAlerts = Query(
+            filter: #Predicate<InboxAlert> { $0.statusRawValue == needsReviewAlertRaw }
+        )
+    }
+
+    private var reviewCount: Int {
+        LiveEngineDeduplicator.reviewBadgeCount(
+            reviewTransactionIDs: Set(reviewTransactions.map(\.id)),
+            alerts: reviewAlerts.map { (status: $0.status, transactionID: $0.transactionID) }
+        )
+    }
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house.fill") {
-                HomeView()
-            }
+        VStack(spacing: 0) {
+            TabView(selection: $selectedTab) {
+                Tab(
+                    AppTab.home.title,
+                    systemImage: AppTab.home.systemImage(isSelected: selectedTab == .home),
+                    value: .home
+                ) {
+                    HomeView()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
 
-            Tab("Transactions", systemImage: "list.bullet.rectangle.portrait.fill") {
-                TransactionsView()
-            }
+                Tab(
+                    AppTab.transactions.title,
+                    systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
+                    value: .transactions
+                ) {
+                    TransactionsView()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
 
-            Tab("Settings", systemImage: "gearshape.fill") {
-                SettingsView()
+                Tab(
+                    AppTab.settings.title,
+                    systemImage: AppTab.settings.systemImage(isSelected: selectedTab == .settings),
+                    value: .settings
+                ) {
+                    SettingsView()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            DirectionBTabBar(selectedTab: $selectedTab, reviewCount: reviewCount)
         }
         .accessibilityIdentifier("main-tab-view")
     }

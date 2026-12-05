@@ -136,6 +136,7 @@ struct MonthlyCashFlowSummary: Equatable, Sendable {
 }
 
 struct HomeView: View {
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @PrimaryCurrencyState private var primaryCurrency
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
     @Query private var alerts: [InboxAlert]
@@ -153,7 +154,11 @@ struct HomeView: View {
     }
 
     private var pendingCount: Int {
-        alerts.count { $0.status == .pending || $0.status == .processing || $0.status == .needsReview }
+        let activeID = liveEngine?.activeAlert?.alertID
+        return alerts.count {
+            ($0.status == .pending || $0.status == .processing || $0.status == .needsReview)
+                && $0.id != activeID
+        }
     }
 
     var body: some View {
@@ -162,6 +167,12 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
+                    if let active = liveEngine?.activeAlert {
+                        HomeLiveEngineStrip(snapshot: active) {
+                            liveEngine?.presentInspector()
+                        }
+                    }
+
                     if !primaryCurrency.isConfirmed {
                         PrimaryCurrencyConfirmationBanner(
                             selectedCurrency: $selectedPrimaryCurrency,
@@ -240,6 +251,57 @@ struct HomeView: View {
                 selectedPrimaryCurrency = newValue
             }
         }
+    }
+}
+
+private struct HomeLiveEngineStrip: View {
+    let snapshot: LiveEngineActiveAlert
+    let onInspect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PulsingVermilionDot(size: 8)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Local engine active")
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+
+                Text(snapshot.stageSummary)
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onInspect) {
+                Text("Inspect →")
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(DirectionBColor.vermilion)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        DirectionBColor.vermilionSoft,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .directionBSingleLineReadout()
+            .accessibilityIdentifier("home-live-inspect-button")
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(
+            DirectionBColor.surface,
+            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-live-engine-strip")
     }
 }
 

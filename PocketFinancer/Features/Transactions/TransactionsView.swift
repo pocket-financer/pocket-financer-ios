@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct TransactionsView: View {
+    @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
     @Query(sort: \Account.name) private var accounts: [Account]
     @Query(sort: \InboxAlert.createdAt, order: .reverse) private var alerts: [InboxAlert]
@@ -61,13 +62,22 @@ struct TransactionsView: View {
         }
     }
 
+    private var activeLiveAlert: LiveEngineActiveAlert? {
+        guard searchText.isEmpty, !selectedAccountFilter.isActive else { return nil }
+        return liveEngine?.activeAlert
+    }
+
     private var processingAlerts: [InboxAlert] {
         guard searchText.isEmpty, !selectedAccountFilter.isActive else { return [] }
-        return alerts.filter { $0.status == .pending || $0.status == .processing }
+        return LiveEngineDeduplicator.deduplicatedQueuedAlerts(
+            alerts,
+            activeAlertID: liveEngine?.activeAlert?.alertID
+        )
     }
 
     private var hasVisibleContent: Bool {
-        !reviewTransactions.isEmpty
+        activeLiveAlert != nil
+            || !reviewTransactions.isEmpty
             || !reviewAlerts.isEmpty
             || !processingAlerts.isEmpty
             || !confirmedTransactions.isEmpty
@@ -97,8 +107,16 @@ struct TransactionsView: View {
                     )
                 } else {
                     List {
-                        if !processingAlerts.isEmpty {
+                        if let activeLiveAlert {
                             Section("Processing") {
+                                LiveProcessingRow(snapshot: activeLiveAlert) {
+                                    liveEngine?.presentInspector()
+                                }
+                            }
+                        }
+
+                        if !processingAlerts.isEmpty {
+                            Section(activeLiveAlert == nil ? "Processing" : "Queued") {
                                 ForEach(processingAlerts) { alert in
                                     NavigationLink {
                                         AlertProcessingDetailView(alert: alert)
@@ -501,6 +519,64 @@ extension Transaction {
         case (false, false):
             "Confirm the extracted details before completing review"
         }
+    }
+}
+
+private struct LiveProcessingRow: View {
+    let snapshot: LiveEngineActiveAlert
+    let onInspect: () -> Void
+
+    private var titleText: String {
+        let sender = snapshot.trimmedSender
+        return sender.isEmpty ? "Processing" : "Processing · \(sender)"
+    }
+
+    var body: some View {
+        Button(action: onInspect) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    PulsingVermilionDot(size: 7)
+
+                    Text(titleText)
+                        .font(DirectionBFont.sectionTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    Text("Details →")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            DirectionBColor.vermilionSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .directionBSingleLineReadout()
+                }
+
+                Text(snapshot.body)
+                    .font(DirectionBFont.monoToken)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Text(snapshot.stageSummary)
+                    Spacer(minLength: 8)
+                    Text("100% On-device")
+                }
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(titleText), \(snapshot.stageSummary)")
+        .accessibilityHint("Opens Live Engine Inspector")
+        .accessibilityIdentifier("transactions-live-processing-row")
     }
 }
 
