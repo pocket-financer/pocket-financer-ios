@@ -13,6 +13,12 @@ Alerts, prompts, model outputs, and transactions never leave the device. There i
 > [!IMPORTANT]
 > Automatic Message ingestion remains experimental until the full Shortcuts payload and locked-device matrix passes on a physical iPhone (see [docs/device-validation.md](docs/device-validation.md)). Manual local import remains supported. Direct iOS Messages database access is intentionally out of scope.
 
+## Screenshots
+
+| Onboarding (Paper Light) | Home (Paper Light) | Home (Carbon Dark) | Settings & Diagnostics |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/onboarding-light.jpg" alt="Onboarding Paper Light" width="210"/> | <img src="docs/screenshots/home-light.jpg" alt="Home Cash-Flow Heatmap Paper Light" width="210"/> | <img src="docs/screenshots/home-dark.jpg" alt="Home Cash-Flow Heatmap Carbon Dark" width="210"/> | <img src="docs/screenshots/diagnostics-dark.jpg" alt="Settings and Local Inbox Diagnostics Carbon Dark" width="210"/> |
+
 ## Consolidated SMS pipeline (`pocketfinancer.sms-pipeline/1`)
 
 1. **Admit before inference (`AlertIngestionService` + `ImportTransactionAlertIntent`):** Saves an immutable `InboxAlert` inside `NSFileProtectionCompleteUntilFirstUserAuthentication` storage (excluded from backups) and links sender-independent identical bodies arriving within 15 seconds.
