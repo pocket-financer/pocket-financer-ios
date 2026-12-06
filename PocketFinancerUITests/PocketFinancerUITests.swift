@@ -119,7 +119,10 @@ final class PocketFinancerUITests: XCTestCase {
         let filterStrip = app.scrollViews["timeline-filter-strip"]
         let allAccountsPill = app.buttons["timeline-filter-account-all"]
         let iciciPill = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "4321")
+            NSPredicate(
+                format: "identifier BEGINSWITH 'timeline-filter-account-' AND label CONTAINS[c] %@",
+                "4321"
+            )
         ).firstMatch
         XCTAssertTrue(iciciPill.waitForExistence(timeout: 8))
         for _ in 0..<4 where !iciciPill.isHittable {
@@ -155,6 +158,40 @@ final class PocketFinancerUITests: XCTestCase {
 
         XCTAssertTrue(iciciRow.waitForExistence(timeout: 5))
         XCTAssertTrue(hdfcRow.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTransactionsPullDownKeepsHeaderSearchAndFilterStripOrdered() {
+        let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        let transactionsTab = app.tabBars.buttons["Transactions"]
+        XCTAssertTrue(waitForHittable(transactionsTab, timeout: 10))
+        transactionsTab.tap()
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
+
+        let navBar = app.navigationBars["Transactions"]
+        let searchField = app.searchFields.firstMatch
+        let allAccountsPill = app.buttons["timeline-filter-account-all"]
+        XCTAssertTrue(navBar.waitForExistence(timeout: 5))
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        XCTAssertTrue(allAccountsPill.waitForExistence(timeout: 5))
+
+        XCTAssertGreaterThanOrEqual(
+            allAccountsPill.frame.minY,
+            searchField.frame.maxY - 1,
+            "Filter strip should appear below the search bar at rest"
+        )
+
+        // Pull down on the Transactions scroll view to verify no overlap or chrome inversion.
+        scrollContent(in: app, downward: false)
+
+        XCTAssertTrue(navBar.exists)
+        XCTAssertTrue(searchField.exists)
+        XCTAssertTrue(allAccountsPill.exists)
+        XCTAssertGreaterThanOrEqual(
+            allAccountsPill.frame.minY,
+            searchField.frame.maxY - 1,
+            "Filter strip should remain below the search bar after pull-down"
+        )
     }
 
     @MainActor

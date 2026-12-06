@@ -134,11 +134,13 @@ struct TransactionsView: View {
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        filterStripSection
                         pinnedActiveSection
                         timelineBodySection
                     }
                     .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("transactions-header")
                 .task(id: timelineJumpDay) {
                     await applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
@@ -146,7 +148,12 @@ struct TransactionsView: View {
             }
             .directionBCanvas()
             .navigationTitle("Transactions")
-            .searchable(text: $searchText, prompt: "Merchant, amount, account…")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Merchant, amount, account…"
+            )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -158,15 +165,6 @@ struct TransactionsView: View {
                     .accessibilityLabel("Import Alert")
                     .accessibilityIdentifier("import-alert-button")
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    filterStrip
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                    DirectionBHairlineRule()
-                }
-                .background(DirectionBColor.canvas)
             }
             .onChange(of: searchText) { _, newValue in
                 if !newValue.isEmpty {
@@ -213,6 +211,16 @@ struct TransactionsView: View {
                 }
             }
         }
+    }
+
+    private var filterStripSection: some View {
+        VStack(spacing: 0) {
+            filterStrip
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            DirectionBHairlineRule()
+        }
+        .background(DirectionBColor.canvas)
     }
 
     private var filterStrip: some View {
