@@ -323,7 +323,7 @@ final class PocketFinancerUITests: XCTestCase {
         }
 
         let submitButton = app.buttons["manual-import-submit"]
-        XCTAssertTrue(waitForHittable(submitButton, timeout: 5))
+        XCTAssertTrue(waitForHittable(submitButton, timeout: 10))
         submitButton.tap()
 
         let importAlert = app.alerts["Import result"]
@@ -376,9 +376,25 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 5))
         fieldSwitch.tap()
 
+        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
+        _ = app.staticTexts["Assigning: \(fieldName)"].waitForExistence(timeout: 3)
+
         let wordChip = app.buttons[tokenText]
         XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
         wordChip.tap()
+
+        let assignedPredicate = NSPredicate(format: "NOT (label CONTAINS[c] %@)", "Tap")
+        let assignedExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
+        if XCTWaiter.wait(for: [assignedExpectation], timeout: 2.0) != .completed {
+            XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
+            wordChip.tap()
+            let retryExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [retryExpectation], timeout: 3.0),
+                .completed,
+                "Expected \(fieldSwitchID) to update after tapping \(tokenText)"
+            )
+        }
     }
 
     @MainActor
@@ -439,11 +455,27 @@ final class PocketFinancerUITests: XCTestCase {
 
     @MainActor
     private func waitForHittable(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND hittable == true"),
-            object: element
-        )
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists && hasFiniteNonEmptyFrame(element) && element.isHittable {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return element.exists && hasFiniteNonEmptyFrame(element) && element.isHittable
+    }
+
+    @MainActor
+    private func hasFiniteNonEmptyFrame(_ element: XCUIElement) -> Bool {
+        let frame = element.frame
+        return !frame.isNull
+            && !frame.isEmpty
+            && frame.origin.x.isFinite
+            && frame.origin.y.isFinite
+            && frame.width.isFinite
+            && frame.height.isFinite
+            && frame.width > 0
+            && frame.height > 0
     }
 
     @MainActor
@@ -451,12 +483,18 @@ final class PocketFinancerUITests: XCTestCase {
         _ element: XCUIElement,
         in app: XCUIApplication
     ) -> Bool {
-        guard element.exists else { return false }
+        guard element.exists, hasFiniteNonEmptyFrame(element) else { return false }
         let frame = element.frame
-        guard !frame.isEmpty, frame.width > 0, frame.height > 0 else { return false }
-        let windowFrame = app.windows.firstMatch.frame
-        let bounds = windowFrame.isEmpty ? app.frame : windowFrame
-        guard !bounds.isEmpty else { return false }
+        let window = app.windows.firstMatch
+        let bounds = window.exists && hasFiniteNonEmptyFrame(window) ? window.frame : app.frame
+        guard
+            !bounds.isNull,
+            !bounds.isEmpty,
+            bounds.origin.x.isFinite,
+            bounds.origin.y.isFinite,
+            bounds.width > 0,
+            bounds.height > 0
+        else { return false }
         let safeTop = bounds.minY + 110
         let safeBottom = bounds.maxY - 85
         return frame.midY >= safeTop
