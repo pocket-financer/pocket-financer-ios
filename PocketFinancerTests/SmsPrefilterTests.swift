@@ -11,7 +11,7 @@ final class SmsPrefilterTests: XCTestCase {
         )
         XCTAssertEqual(SmsPrefilter.policyID, "sms-prefilter/1")
         let vectors = try XCTUnwrap(root["vectors"] as? [[String: Any]])
-        XCTAssertEqual(vectors.count, 54)
+        XCTAssertEqual(vectors.count, 64)
 
         for vector in vectors {
             let id = try XCTUnwrap(vector["id"] as? String)
@@ -54,6 +54,30 @@ final class SmsPrefilterTests: XCTestCase {
         XCTAssertEqual(
             standaloneOtp,
             SmsPrefilter.Result(decision: .exclude, reason: .otpVerification)
+        )
+
+        let conditionalPaidOtp = SmsPrefilter.evaluate(
+            "Rs. 500 will be paid from A/c XX1234. Your OTP is 482910."
+        )
+        XCTAssertEqual(
+            conditionalPaidOtp,
+            SmsPrefilter.Result(decision: .exclude, reason: .otpVerification)
+        )
+
+        let collectRupeeSpace = SmsPrefilter.evaluate(
+            "Merchant has requested ₹ 450.00 from you on UPI."
+        )
+        XCTAssertEqual(
+            collectRupeeSpace,
+            SmsPrefilter.Result(decision: .exclude, reason: .collectOrMandateRequest)
+        )
+
+        let subwordAudit = SmsPrefilter.evaluate(
+            "Audit 2026 euro summary for 500 dollars."
+        )
+        XCTAssertEqual(
+            subwordAudit,
+            SmsPrefilter.Result(decision: .exclude, reason: .noFinancialCue)
         )
     }
 
