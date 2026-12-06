@@ -228,6 +228,31 @@ final class CurrencyAndDomainTests: XCTestCase {
         XCTAssertTrue(afterConfirmINR.mayDrain)
         XCTAssertNotEqual(beforeConfirm, afterConfirmINR)
         XCTAssertNotEqual(afterConfirmINR, afterConfirmUSD)
+
+        XCTAssertFalse(
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: true,
+                scenePhase: .active,
+                confirmedPrimaryCurrency: nil,
+                isExplicitSyncRequest: true
+            )
+        )
+        XCTAssertFalse(
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: true,
+                scenePhase: .active,
+                confirmedPrimaryCurrency: "INR",
+                isExplicitSyncRequest: false
+            )
+        )
+        XCTAssertTrue(
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: true,
+                scenePhase: .active,
+                confirmedPrimaryCurrency: "INR",
+                isExplicitSyncRequest: true
+            )
+        )
     }
 
     @MainActor

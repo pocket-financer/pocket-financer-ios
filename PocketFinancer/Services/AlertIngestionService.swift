@@ -36,6 +36,50 @@ struct IngestionReceipt: Equatable, Sendable {
     }
 }
 
+struct PendingProcessingSummary: Equatable, Sendable {
+    let processed: Int
+    let imported: Int
+    let needsReview: Int
+    let rejected: Int
+    let duplicates: Int
+    let remaining: Int
+    let stoppedEarly: Bool
+
+    nonisolated var notificationTitle: String {
+        if stoppedEarly && remaining > 0 {
+            return "Transaction sync paused"
+        }
+        if processed == 0 {
+            return "No alerts synced"
+        }
+        return "Transaction sync complete"
+    }
+
+    nonisolated var notificationBody: String {
+        var parts: [String] = []
+        if imported > 0 {
+            parts.append("\(imported) saved locally")
+        }
+        if needsReview > 0 {
+            parts.append("\(needsReview) for review")
+        }
+        if duplicates > 0 {
+            parts.append("\(duplicates) duplicate\(duplicates == 1 ? "" : "s")")
+        }
+        if rejected > 0 {
+            parts.append("\(rejected) skipped")
+        }
+        if stoppedEarly && remaining > 0 {
+            let lead = parts.isEmpty ? "0 synced" : parts.joined(separator: ", ")
+            return "\(lead) · \(remaining) remaining. Tap to finish in app."
+        }
+        if parts.isEmpty {
+            return "No pending alerts needed processing."
+        }
+        return parts.joined(separator: ", ") + "."
+    }
+}
+
 enum AlertIngestionError: Error, Equatable {
     case alertNotFound
     case inputTooLarge
@@ -148,6 +192,7 @@ final class AlertIngestionService {
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
+        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
@@ -160,13 +205,29 @@ final class AlertIngestionService {
             throw AlertIngestionError.storeUnavailable
         }
 
-        return try await AlertIngestionService(context: database.container.mainContext).ingest(
+        return try await AlertIngestionService(
+            context: database.container.mainContext,
+            smsExtractor: smsExtractor
+        ).ingest(
             body: body,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
             origin: origin
         )
+    }
+
+    static func pendingAlertCount(in context: ModelContext) -> Int {
+        let pendingStatus = AlertStatus.pending.rawValue
+        let processingStatus = AlertStatus.processing.rawValue
+        let descriptor = FetchDescriptor<InboxAlert>(
+            predicate: #Predicate { alert in
+                (alert.statusRawValue == pendingStatus
+                    || alert.statusRawValue == processingStatus)
+                    && alert.rawBody != ""
+            }
+        )
+        return (try? context.fetchCount(descriptor)) ?? 0
     }
 
     /// Durably saves or deduplicates an alert without filtering or invoking the model.
@@ -285,7 +346,25 @@ final class AlertIngestionService {
 
     @discardableResult
     func processPending(limit: Int = 8, includeNeedsReview: Bool = false) async -> Int {
-        guard limit > 0 else { return 0 }
+        await processPendingBatch(limit: limit, includeNeedsReview: includeNeedsReview).processed
+    }
+
+    func processPendingBatch(
+        limit: Int = 8,
+        includeNeedsReview: Bool = false,
+        shouldContinue: @MainActor () -> Bool = { true }
+    ) async -> PendingProcessingSummary {
+        guard limit > 0 else {
+            return PendingProcessingSummary(
+                processed: 0,
+                imported: 0,
+                needsReview: 0,
+                rejected: 0,
+                duplicates: 0,
+                remaining: Self.pendingAlertCount(in: context),
+                stoppedEarly: false
+            )
+        }
         let batchEpoch = Self.processingEpoch
         let pendingStatus = AlertStatus.pending.rawValue
         let processingStatus = AlertStatus.processing.rawValue
@@ -312,13 +391,35 @@ final class AlertIngestionService {
             sortBy: [SortDescriptor(\InboxAlert.createdAt)]
         )
         descriptor.fetchLimit = limit
-        guard let alerts = try? context.fetch(descriptor) else { return 0 }
+        guard let alerts = try? context.fetch(descriptor) else {
+            return PendingProcessingSummary(
+                processed: 0,
+                imported: 0,
+                needsReview: 0,
+                rejected: 0,
+                duplicates: 0,
+                remaining: Self.pendingAlertCount(in: context),
+                stoppedEarly: false
+            )
+        }
         let eligibleAlertIDs = alerts.map(\.id)
 
-        var completed = 0
+        var processed = 0
+        var imported = 0
+        var needsReview = 0
+        var rejected = 0
+        var duplicates = 0
+        var stoppedEarly = false
         let total = eligibleAlertIDs.count
         for (index, alertID) in eligibleAlertIDs.enumerated() {
-            guard !Task.isCancelled, Self.processingEpoch == batchEpoch else { break }
+            guard !Task.isCancelled, Self.processingEpoch == batchEpoch else {
+                stoppedEarly = true
+                break
+            }
+            guard shouldContinue() else {
+                stoppedEarly = true
+                break
+            }
             guard let alert = try? findAlert(id: alertID) else { continue }
             let isOwnerRetry = includeNeedsReview && alert.status == .needsReview
             do {
@@ -329,24 +430,47 @@ final class AlertIngestionService {
                     isOwnerRetry: isOwnerRetry,
                     batchIndex: index + 1,
                     batchTotal: total
-                ), result.didExecute,
-                    result.receipt.disposition != .alreadyProcessing,
-                    result.receipt.disposition != .processingIncomplete
-                {
-                    completed += 1
+                ), result.didExecute {
+                    switch result.receipt.disposition {
+                    case .imported:
+                        processed += 1
+                        imported += 1
+                    case .needsReview:
+                        processed += 1
+                        needsReview += 1
+                    case .rejected:
+                        processed += 1
+                        rejected += 1
+                    case .duplicate:
+                        processed += 1
+                        duplicates += 1
+                    case .queued, .alreadyProcessing, .processingIncomplete:
+                        break
+                    }
                 }
             } catch {
                 guard
                     Self.processingEpoch == batchEpoch,
                     let durableAlert = try? findAlert(id: alertID)
-                else { break }
+                else {
+                    stoppedEarly = true
+                    break
+                }
                 durableAlert.status = .pending
                 durableAlert.lastErrorCode = "persistence_failed"
                 durableAlert.updatedAt = .now
                 try? save()
             }
         }
-        return completed
+        return PendingProcessingSummary(
+            processed: processed,
+            imported: imported,
+            needsReview: needsReview,
+            rejected: rejected,
+            duplicates: duplicates,
+            remaining: Self.pendingAlertCount(in: context),
+            stoppedEarly: stoppedEarly
+        )
     }
 
     private func classifyAndProcessIfClaimed(

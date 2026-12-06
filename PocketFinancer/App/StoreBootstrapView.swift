@@ -80,12 +80,26 @@ struct StoreBootstrapView: View {
 
     private static func prepareForUITesting(_ database: AppDatabase) {
         #if DEBUG
-            guard ProcessInfo.processInfo.arguments.contains("--ui-testing-reset") else { return }
+            let arguments = ProcessInfo.processInfo.arguments
+            guard arguments.contains("--ui-testing-reset") else { return }
             UserDefaults.standard.set(false, forKey: AppPreferenceKey.completedOnboarding)
             PrimaryCurrencySettings.reset()
             ExtractionValidationSettings.reset()
             AppearanceSettings.reset()
+            AlertProcessingSettings.reset()
+            AlertSyncCoordinator.shared.reset()
+            DailySyncNotificationManager.clearAllSyncNotifications()
             try? LocalDataService(context: database.container.mainContext).eraseAll()
+            if arguments.contains("--ui-testing-seed-pending-alert") {
+                let service = AlertIngestionService(context: database.container.mainContext)
+                _ = try? service.enqueue(
+                    body: "HDFC Bank: Rs.500.00 debited from a/c XXXXXX0000 on 05-08-2026 at Demo Store.",
+                    sender: "SYNTH-BANK",
+                    receivedAt: .now,
+                    sourceApplication: "Messages",
+                    origin: .shortcut
+                )
+            }
         #endif
     }
 }

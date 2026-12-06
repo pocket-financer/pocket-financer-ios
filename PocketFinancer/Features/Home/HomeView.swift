@@ -136,7 +136,9 @@ struct MonthlyCashFlowSummary: Equatable, Sendable {
 }
 
 struct HomeView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
+    @Environment(AlertSyncCoordinator.self) private var syncCoordinator: AlertSyncCoordinator?
     @PrimaryCurrencyState private var primaryCurrency
     @Query(sort: \Transaction.occurredAt, order: .reverse) private var transactions: [Transaction]
     @Query(sort: \Account.name) private var accounts: [Account]
@@ -190,7 +192,7 @@ struct HomeView: View {
     }
 
     private var waitingAlertCount: Int {
-        alerts.count { $0.status == .pending || $0.status == .processing }
+        alerts.count { ($0.status == .pending || $0.status == .processing) && !$0.rawBody.isEmpty }
     }
 
     private var openReviewCount: Int {
@@ -232,6 +234,27 @@ struct HomeView: View {
                             withAnimation {
                                 PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
                             }
+                            Task {
+                                let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+                                await DailySyncNotificationManager.refreshDailySchedule(
+                                    pendingCount: pendingCount
+                                )
+                            }
+                        }
+                    }
+
+                    if waitingAlertCount > 0 && !(liveEngine?.isActive ?? false) && primaryCurrency.isConfirmed {
+                        HomePendingSyncStrip(waitingCount: waitingAlertCount) {
+                            syncCoordinator?.startForegroundSync(
+                                context: modelContext,
+                                liveEngine: liveEngine
+                            )
+                        }
+                    }
+
+                    if let syncNotice = syncCoordinator?.lastSyncNotice, !(liveEngine?.isActive ?? false) {
+                        HomeSyncNoticeStrip(message: syncNotice) {
+                            syncCoordinator?.dismissNotice()
                         }
                     }
 
@@ -285,7 +308,26 @@ struct HomeView: View {
                     .padding(.horizontal, 4)
                 }
 
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        handleSyncTap()
+                    } label: {
+                        Label("Sync", systemImage: "arrow.clockwise")
+                            .labelStyle(.titleAndIcon)
+                            .font(DirectionBFont.caption.weight(.medium))
+                            .foregroundStyle(
+                                (liveEngine?.isActive ?? false)
+                                    ? DirectionBColor.vermilion
+                                    : DirectionBColor.inkPrimary
+                            )
+                    }
+                    .accessibilityLabel(
+                        (liveEngine?.isActive ?? false)
+                            ? "Inspect Active Sync"
+                            : "Sync Waiting Alerts"
+                    )
+                    .accessibilityIdentifier("home-sync-button")
+
                     Button {
                         showingManualImport = true
                     } label: {
@@ -313,6 +355,14 @@ struct HomeView: View {
             .sheet(item: $selectedReceiptTransaction) { transaction in
                 VerifiedLedgerReceiptSheet(transaction: transaction)
             }
+        }
+    }
+
+    private func handleSyncTap() {
+        if liveEngine?.isActive == true {
+            liveEngine?.presentInspector()
+        } else {
+            syncCoordinator?.startForegroundSync(context: modelContext, liveEngine: liveEngine)
         }
     }
 
@@ -450,6 +500,87 @@ private struct HomeLiveEngineStrip: View {
     }
 }
 
+private struct HomePendingSyncStrip: View {
+    let waitingCount: Int
+    let onSyncNow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(DirectionBColor.amber)
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(waitingCount) alert\(waitingCount == 1 ? "" : "s") waiting to sync")
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+                Text("Run on-device extraction locally")
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onSyncNow) {
+                Text("Sync Now")
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(DirectionBColor.canvas)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        DirectionBColor.vermilion,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .directionBSingleLineReadout()
+            .accessibilityIdentifier("home-pending-sync-now-button")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-pending-sync-strip")
+    }
+}
+
+private struct HomeSyncNoticeStrip: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(DirectionBColor.green)
+                .accessibilityHidden(true)
+
+            Text(message)
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss sync notice")
+            .accessibilityIdentifier("home-sync-notice-dismiss")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-sync-notice")
+    }
+}
+
 private struct HomeNeedsReviewStrip: View {
     let reviewCount: Int
     let onReview: () -> Void
@@ -547,7 +678,7 @@ private struct PrimaryCurrencyConfirmationBanner: View {
         if waitingAlertCount > 0 {
             let plural = waitingAlertCount == 1 ? "" : "s"
             return "Alert processing is paused (\(waitingAlertCount) saved alert\(plural) waiting). "
-                + "Confirm your fallback currency to resume local processing right away."
+                + "Confirm your fallback currency so you can sync waiting alerts locally."
         }
         return "Alert processing is paused until you confirm your fallback currency. "
             + "Explicit currency markers in messages always take priority."

@@ -235,6 +235,23 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(autoAppearanceButton, timeout: 5))
         autoAppearanceButton.tap()
 
+        XCTAssertTrue(reveal(app.staticTexts["ALERT PROCESSING & SHORTCUTS"], in: app))
+        let manualModeButton = app.buttons["settings-processing-mode-manual"]
+        let dailyModeButton = app.buttons["settings-processing-mode-daily_prompt"]
+        let instantModeButton = app.buttons["settings-processing-mode-instant"]
+        XCTAssertTrue(scrollToHittable(manualModeButton, in: app))
+        XCTAssertTrue(dailyModeButton.exists)
+        XCTAssertTrue(instantModeButton.exists)
+        XCTAssertFalse(app.datePickers["settings-daily-prompt-time-picker"].exists)
+
+        dailyModeButton.tap()
+        dismissSystemNotificationPromptIfPresent()
+        XCTAssertTrue(app.datePickers["settings-daily-prompt-time-picker"].waitForExistence(timeout: 5))
+
+        XCTAssertTrue(scrollToHittable(manualModeButton, in: app))
+        manualModeButton.tap()
+        XCTAssertTrue(app.datePickers["settings-daily-prompt-time-picker"].waitForNonExistence(timeout: 5))
+
         let strictToggle = app.switches["settings-strict-span-coordinates"]
         XCTAssertTrue(scrollToHittable(strictToggle, in: app))
         XCTAssertEqual(strictToggle.value as? String, "0")
@@ -253,6 +270,22 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Local Inbox Diagnostics"].exists)
         diagnosticsToggle.tap()
         XCTAssertTrue(reveal(app.staticTexts["Local Inbox Diagnostics"], in: app))
+    }
+
+    @MainActor
+    func testHomeShowsSyncButtonAndPendingAlertStripWithoutAutoDrainingOnLaunch() throws {
+        let app = launchResetApp(
+            completedOnboarding: true,
+            confirmedCurrency: "INR",
+            seedPendingAlert: true
+        )
+
+        let syncButton = app.buttons["home-sync-button"]
+        XCTAssertTrue(syncButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["home-import-alert-button"].exists)
+
+        let pendingStripButton = app.buttons["home-pending-sync-now-button"]
+        XCTAssertTrue(pendingStripButton.waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -431,7 +464,8 @@ final class PocketFinancerUITests: XCTestCase {
     @MainActor
     private func launchResetApp(
         completedOnboarding: Bool = false,
-        confirmedCurrency: String? = nil
+        confirmedCurrency: String? = nil,
+        seedPendingAlert: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -440,6 +474,9 @@ final class PocketFinancerUITests: XCTestCase {
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US",
         ]
+        if seedPendingAlert {
+            app.launchArguments.append("--ui-testing-seed-pending-alert")
+        }
         if completedOnboarding {
             app.launchArguments += ["-onboarding.completed.v1", "YES"]
         }
@@ -451,6 +488,20 @@ final class PocketFinancerUITests: XCTestCase {
         }
         app.launch()
         return app
+    }
+
+    @MainActor
+    private func dismissSystemNotificationPromptIfPresent() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allowButton = springboard.buttons["Allow"]
+        if allowButton.waitForExistence(timeout: 2) {
+            allowButton.tap()
+            return
+        }
+        let dontAllowButton = springboard.buttons["Don’t Allow"]
+        if dontAllowButton.exists {
+            dontAllowButton.tap()
+        }
     }
 
     @MainActor

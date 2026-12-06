@@ -16,7 +16,8 @@ final class AppStartupAndStorageTests: XCTestCase {
     }
 
     @MainActor
-    func testPendingDrainRequiresCompletedOnboardingAndActiveScene() {
+    func testPendingDrainRequiresCompletedOnboardingActiveSceneAndExplicitRequest() {
+        XCTAssertFalse(PendingAlertDrainPolicy.autoDrainsOnAppOpen)
         XCTAssertTrue(
             PendingAlertDrainPolicy.mayDrain(
                 completedOnboarding: true,
@@ -35,6 +36,22 @@ final class AppStartupAndStorageTests: XCTestCase {
             PendingAlertDrainPolicy.mayDrain(
                 completedOnboarding: false,
                 scenePhase: .active
+            )
+        )
+        XCTAssertFalse(
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: true,
+                scenePhase: .active,
+                confirmedPrimaryCurrency: "INR",
+                isExplicitSyncRequest: false
+            )
+        )
+        XCTAssertTrue(
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: true,
+                scenePhase: .active,
+                confirmedPrimaryCurrency: "INR",
+                isExplicitSyncRequest: true
             )
         )
     }
