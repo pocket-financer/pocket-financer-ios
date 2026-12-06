@@ -43,6 +43,12 @@ enum AlertIngestionError: Error, Equatable {
     case storeUnavailable
 }
 
+nonisolated struct AlertIngestionLiveObserver: Sendable {
+    let onStart: @MainActor @Sendable (UUID, String, String, Int, Int) -> Void
+    let onFinish: @MainActor @Sendable (UUID) -> Void
+    let makeStageObserver: @MainActor @Sendable (UUID) -> any SmsProcessingObserver
+}
+
 @MainActor
 final class AlertIngestionService {
     static let automaticAttemptLimit = 3
@@ -54,6 +60,7 @@ final class AlertIngestionService {
     private let contextSaver: @MainActor (ModelContext) throws -> Void
     private let smsExtractor: any FoundationSmsExtracting
     private let extractorEligibilityOverride: Bool?
+    private let liveObserver: AlertIngestionLiveObserver?
 
     /// Main-actor reentrancy permits another service instance to enter while a parser
     /// request is suspended. A process-wide token prevents a second attempt for the same
@@ -97,12 +104,14 @@ final class AlertIngestionService {
         context: ModelContext,
         contextSaver: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() },
         smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
-        extractorEligibilityOverride: Bool? = nil
+        extractorEligibilityOverride: Bool? = nil,
+        liveObserver: AlertIngestionLiveObserver? = nil
     ) {
         self.context = context
         self.contextSaver = contextSaver
         self.smsExtractor = smsExtractor
         self.extractorEligibilityOverride = extractorEligibilityOverride
+        self.liveObserver = liveObserver
     }
 
     static func enqueueLive(
@@ -307,7 +316,8 @@ final class AlertIngestionService {
         let eligibleAlertIDs = alerts.map(\.id)
 
         var completed = 0
-        for alertID in eligibleAlertIDs {
+        let total = eligibleAlertIDs.count
+        for (index, alertID) in eligibleAlertIDs.enumerated() {
             guard !Task.isCancelled, Self.processingEpoch == batchEpoch else { break }
             guard let alert = try? findAlert(id: alertID) else { continue }
             let isOwnerRetry = includeNeedsReview && alert.status == .needsReview
@@ -316,7 +326,9 @@ final class AlertIngestionService {
                     alert,
                     allowBeyondAutomaticAttemptLimit: includeNeedsReview,
                     expectedProcessingEpoch: batchEpoch,
-                    isOwnerRetry: isOwnerRetry
+                    isOwnerRetry: isOwnerRetry,
+                    batchIndex: index + 1,
+                    batchTotal: total
                 ), result.didExecute,
                     result.receipt.disposition != .alreadyProcessing,
                     result.receipt.disposition != .processingIncomplete
@@ -343,7 +355,9 @@ final class AlertIngestionService {
         expectedProcessingEpoch: UInt64? = nil,
         retryParentOperationID: UUID? = nil,
         retryConfigurationMode: String = "current",
-        isOwnerRetry: Bool = false
+        isOwnerRetry: Bool = false,
+        batchIndex: Int = 1,
+        batchTotal: Int = 1
     ) async throws -> ProcessingAttemptResult? {
         let alertID = alert.id
         guard
@@ -432,6 +446,14 @@ final class AlertIngestionService {
         case .current(let snapshot, let initialClaim, let attemptCount, let attemptAt):
             committedAttemptCount = attemptCount
             committedAttemptAt = attemptAt
+            liveObserver?.onStart(
+                alertID,
+                currentAlert.sender,
+                currentAlert.rawBody,
+                batchIndex,
+                batchTotal
+            )
+            defer { liveObserver?.onFinish(alertID) }
             let coordinator = SmsProcessingCoordinator(
                 store: processingStore,
                 extractor: smsExtractor,
@@ -440,10 +462,11 @@ final class AlertIngestionService {
                     return try GroundedAccountResolver(context: lookupContext).resolve(evidence)
                 }
             )
+            let stageObserver = liveObserver?.makeStageObserver(alertID) ?? NoOpSmsProcessingObserver()
             outcome = await coordinator.process(
                 source: sourceReference,
                 operation: snapshot,
-                observer: NoOpSmsProcessingObserver(),
+                observer: stageObserver,
                 initialClaim: initialClaim
             )
         }

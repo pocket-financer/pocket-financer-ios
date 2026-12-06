@@ -10,12 +10,13 @@ final class PocketFinancerUITests: XCTestCase {
         let app = launchResetApp()
         completeOnboarding(in: app)
 
-        XCTAssertTrue(app.descendants(matching: .any)["monthly-summary"].waitForExistence(timeout: 8))
+        let summaryCard = app.descendants(matching: .any)["monthly-summary"]
+        XCTAssertTrue(summaryCard.waitForExistence(timeout: 6) || app.buttons["Out"].waitForExistence(timeout: 4))
 
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 10))
         transactionsTab.tap()
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         importSampleAlert(in: app)
 
@@ -25,21 +26,16 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(reviewRow, timeout: 10))
         reviewRow.tap()
 
-        // Direct navigation to SMS-grounded Review screen
-        XCTAssertTrue(app.navigationBars["Review transaction"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textViews["review-source-evidence"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["review-field-chip-amount"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["review-field-chip-direction"].exists)
-        XCTAssertTrue(app.buttons["review-field-chip-account"].exists)
-        XCTAssertTrue(app.buttons["review-field-chip-counterparty"].exists)
+        // Direct navigation to Unified 4-Field Grounded Editor in Review mode
+        XCTAssertTrue(app.descendants(matching: .any)["review-source-evidence"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["review-field-switch-amount"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["review-field-switch-direction"].exists)
+        XCTAssertTrue(app.buttons["review-field-switch-account"].exists)
+        XCTAssertTrue(app.buttons["review-field-switch-merchant"].exists)
 
-        // Verify "Why review?" disclosure leads to Processing details ("What Happened")
-        let whyToggle = app.buttons["review-why-toggle"]
-        XCTAssertTrue(waitForHittable(whyToggle, timeout: 5))
-        whyToggle.tap()
-
+        // Verify "Processing details" link leads to "What Happened"
         let processingLink = app.buttons["open-processing-details"]
-        XCTAssertTrue(scrollToHittable(processingLink, in: app, maximumSwipes: 3))
+        XCTAssertTrue(waitForHittable(processingLink, timeout: 5))
         processingLink.tap()
 
         XCTAssertTrue(app.navigationBars["What Happened"].waitForExistence(timeout: 10))
@@ -48,33 +44,19 @@ final class PocketFinancerUITests: XCTestCase {
         let backButton = app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(waitForHittable(backButton, timeout: 5))
         backButton.tap()
-        XCTAssertTrue(app.navigationBars["Review transaction"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["review-source-evidence"].waitForExistence(timeout: 10))
 
-        if whyToggle.exists && whyToggle.isHittable {
-            whyToggle.tap()
-            _ = processingLink.waitForNonExistence(timeout: 3)
-        }
-
-        // Assign required fields via quick-choice chips from deterministic analyzer hints
-        for identifier in [
-            "review-quick-amount-0",
-            "review-quick-direction-0",
-            "review-quick-account-0",
-        ] {
-            let chip = app.buttons[identifier]
-            XCTAssertTrue(
-                scrollToHittable(chip, in: app, maximumSwipes: 6),
-                "Expected quick-choice chip \(identifier) to be hittable"
-            )
-            chip.tap()
-        }
+        // Assign required fields via tap-word chips from the sample alert
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-amount", tokenText: "Rs.500.00")
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-direction", tokenText: "debited")
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-account", tokenText: "XXXXXX0000")
 
         let confirmButton = app.buttons["review-confirm-transaction"]
         XCTAssertTrue(scrollToHittable(confirmButton, in: app, maximumSwipes: 6))
         XCTAssertTrue(confirmButton.isEnabled)
         confirmButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
@@ -84,7 +66,7 @@ final class PocketFinancerUITests: XCTestCase {
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         importSampleAlert(in: app)
 
@@ -94,12 +76,12 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(reviewRow, timeout: 10))
         reviewRow.tap()
 
-        XCTAssertTrue(app.navigationBars["Review transaction"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["review-source-evidence"].waitForExistence(timeout: 10))
         let rejectButton = app.buttons["review-reject-alert"]
         XCTAssertTrue(scrollToHittable(rejectButton, in: app, maximumSwipes: 8))
         rejectButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
@@ -109,17 +91,16 @@ final class PocketFinancerUITests: XCTestCase {
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
-
-        let filterMenu = app.buttons["account-filter-menu"]
-        XCTAssertFalse(filterMenu.exists)
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         // First account + transaction (default sample alert: HDFC a/c XXXXXX0000 at Demo Store)
         importSampleAlert(in: app)
-        confirmFirstNeedsReviewAlert(in: app)
-
-        // Still only 1 account and no unassigned transactions -> filter stays hidden
-        XCTAssertFalse(filterMenu.waitForExistence(timeout: 2))
+        confirmFirstNeedsReviewAlert(
+            in: app,
+            amountToken: "Rs.500.00",
+            directionToken: "debited",
+            accountToken: "XXXXXX0000"
+        )
 
         // Second account + transaction (ICICI card XX4321 at Coffee House)
         importAlert(
@@ -127,22 +108,31 @@ final class PocketFinancerUITests: XCTestCase {
             sender: "AX-ICICIB",
             body: "ICICI Bank: Rs.250.00 debited from card XX4321 on 06-08-2026 at Coffee House."
         )
-        confirmFirstNeedsReviewAlert(in: app)
+        confirmFirstNeedsReviewAlert(
+            in: app,
+            amountToken: "Rs.250.00",
+            directionToken: "debited",
+            accountToken: "XX4321"
+        )
 
-        // With 2 distinct accounts, the toolbar filter menu becomes visible
-        XCTAssertTrue(waitForHittable(filterMenu, timeout: 10))
-        filterMenu.tap()
-
-        // Pick the account option for suffix 4321
-        let iciciOption = app.buttons.matching(
+        // Tap the account filter pill for suffix 4321
+        let filterStrip = app.scrollViews["timeline-filter-strip"]
+        let allAccountsPill = app.buttons["timeline-filter-account-all"]
+        let iciciPill = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "4321")
         ).firstMatch
-        XCTAssertTrue(waitForHittable(iciciOption, timeout: 8))
-        iciciOption.tap()
+        XCTAssertTrue(iciciPill.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !iciciPill.isHittable {
+            if filterStrip.exists {
+                filterStrip.swipeLeft()
+            } else {
+                allAccountsPill.swipeLeft()
+            }
+        }
+        XCTAssertTrue(waitForHittable(iciciPill, timeout: 8))
+        iciciPill.tap()
 
-        // Active filter pill appears and list filters to the 4321 (Rs.250) transaction only
-        let filterPill = app.descendants(matching: .any)["active-account-filter-pill"]
-        XCTAssertTrue(filterPill.waitForExistence(timeout: 8))
+        // List filters to the 4321 (Rs.250) transaction only
         let iciciRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "250")
         ).firstMatch
@@ -152,12 +142,17 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(iciciRow.waitForExistence(timeout: 5))
         XCTAssertTrue(hdfcRow.waitForNonExistence(timeout: 5))
 
-        // Clear the filter via the pill's clear button
-        let clearButton = app.buttons["clear-account-filter-button"]
-        XCTAssertTrue(waitForHittable(clearButton, timeout: 5))
-        clearButton.tap()
+        // Clear the filter via the All Accounts pill
+        for _ in 0..<4 where !allAccountsPill.isHittable {
+            if filterStrip.exists {
+                filterStrip.swipeRight()
+            } else {
+                iciciPill.swipeRight()
+            }
+        }
+        XCTAssertTrue(waitForHittable(allAccountsPill, timeout: 5))
+        allAccountsPill.tap()
 
-        XCTAssertTrue(filterPill.waitForNonExistence(timeout: 5))
         XCTAssertTrue(iciciRow.waitForExistence(timeout: 5))
         XCTAssertTrue(hdfcRow.waitForExistence(timeout: 5))
     }
@@ -194,25 +189,33 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(settingsTab, timeout: 10))
         settingsTab.tap()
 
-        XCTAssertTrue(app.staticTexts["Money and locale"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["On-device intelligence"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["CURRENCY & APPEARANCE"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-appearance-auto"].exists)
+        let darkAppearanceButton = app.buttons["settings-appearance-dark"]
+        XCTAssertTrue(waitForHittable(darkAppearanceButton, timeout: 5))
+        darkAppearanceButton.tap()
+        let autoAppearanceButton = app.buttons["settings-appearance-auto"]
+        XCTAssertTrue(waitForHittable(autoAppearanceButton, timeout: 5))
+        autoAppearanceButton.tap()
+
         let strictToggle = app.switches["settings-strict-span-coordinates"]
-        XCTAssertTrue(strictToggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(scrollToHittable(strictToggle, in: app))
         XCTAssertEqual(strictToggle.value as? String, "0")
-        strictToggle.switches.firstMatch.tap()
-        if strictToggle.value as? String != "1" {
-            strictToggle.tap()
-        }
+        let nestedSwitch = strictToggle.switches.firstMatch
+        let strictTarget = nestedSwitch.exists ? nestedSwitch : strictToggle
+        strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "1")
-        strictToggle.switches.firstMatch.tap()
-        if strictToggle.value as? String != "0" {
-            strictToggle.tap()
-        }
+        strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "0")
-        XCTAssertTrue(reveal(app.staticTexts["Local inbox diagnostics"], in: app))
 
         let eraseButton = app.buttons["erase-all-data"]
-        XCTAssertTrue(reveal(eraseButton, in: app))
+        XCTAssertTrue(scrollToHittable(eraseButton, in: app))
+
+        let diagnosticsToggle = app.buttons["settings-diagnostics-toggle"]
+        XCTAssertTrue(scrollToHittable(diagnosticsToggle, in: app))
+        XCTAssertFalse(app.staticTexts["Local Inbox Diagnostics"].exists)
+        diagnosticsToggle.tap()
+        XCTAssertTrue(reveal(app.staticTexts["Local Inbox Diagnostics"], in: app))
     }
 
     @MainActor
@@ -228,7 +231,7 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["store-unavailable-title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["store-unavailable-preservation-message"].exists)
         XCTAssertTrue(app.buttons["retry-local-store"].exists)
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
         XCTAssertFalse(app.buttons["erase-all-data"].exists)
     }
 
@@ -303,7 +306,12 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
-    private func confirmFirstNeedsReviewAlert(in app: XCUIApplication) {
+    private func confirmFirstNeedsReviewAlert(
+        in app: XCUIApplication,
+        amountToken: String,
+        directionToken: String,
+        accountToken: String
+    ) {
         let reviewRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
         ).firstMatch
@@ -311,27 +319,29 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(reviewRow, timeout: 10))
         reviewRow.tap()
 
-        XCTAssertTrue(app.navigationBars["Review transaction"].waitForExistence(timeout: 10))
-        for identifier in [
-            "review-quick-amount-0",
-            "review-quick-direction-0",
-            "review-quick-account-0",
-        ] {
-            let chip = app.buttons[identifier]
-            XCTAssertTrue(
-                scrollToHittable(chip, in: app, maximumSwipes: 6),
-                "Expected quick-choice chip \(identifier) to be hittable"
-            )
-            chip.tap()
-        }
+        XCTAssertTrue(app.descendants(matching: .any)["review-source-evidence"].waitForExistence(timeout: 10))
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-amount", tokenText: amountToken)
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-direction", tokenText: directionToken)
+        assignWordChip(in: app, fieldSwitchID: "review-field-switch-account", tokenText: accountToken)
 
         let confirmButton = app.buttons["review-confirm-transaction"]
         XCTAssertTrue(scrollToHittable(confirmButton, in: app, maximumSwipes: 6))
         XCTAssertTrue(confirmButton.isEnabled)
         confirmButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assignWordChip(in app: XCUIApplication, fieldSwitchID: String, tokenText: String) {
+        let fieldSwitch = app.buttons[fieldSwitchID]
+        XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 5))
+        fieldSwitch.tap()
+
+        let wordChip = app.buttons[tokenText]
+        XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
+        wordChip.tap()
     }
 
     @MainActor
@@ -354,7 +364,15 @@ final class PocketFinancerUITests: XCTestCase {
         let finishButton = app.buttons["onboarding-finish"]
         XCTAssertTrue(waitForHittable(finishButton, timeout: 5))
         finishButton.tap()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor
+    private func waitForTransactionsScreen(in app: XCUIApplication) -> Bool {
+        if app.navigationBars["Transactions"].waitForExistence(timeout: 10) {
+            return true
+        }
+        return app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 2)
     }
 
     @MainActor

@@ -25,14 +25,17 @@ struct ModelStatusLoadingView: View {
         HStack(alignment: .top, spacing: 12) {
             ProgressView()
                 .controlSize(.small)
+                .tint(DirectionBColor.inkMuted)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Checking on-device model")
-                    .font(.headline)
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Text("Pocket Financer remains usable while this check finishes.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
@@ -47,15 +50,15 @@ struct ModelStatusView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: diagnostic.isReady ? "apple.intelligence" : "clock.badge.exclamationmark")
                 .font(.title3)
-                .foregroundStyle(diagnostic.isReady ? .green : .orange)
-                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(diagnostic.isReady ? DirectionBColor.green : DirectionBColor.amber)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(diagnostic.title)
-                    .font(.headline)
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Text(diagnostic.detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -73,8 +76,8 @@ struct ModelStatusView: View {
                     )
                     Text("The phone formatting locale is kept separate and does not block model processing.")
                 }
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
