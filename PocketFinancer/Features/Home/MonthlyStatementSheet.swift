@@ -10,60 +10,47 @@ struct MonthlyStatementSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            DirectionBHairlineRule()
-
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    statementPeriodHeader
                     threeUpSummaryCards
                     topMerchantsSection
                     accountSplitSection
                 }
                 .padding(16)
             }
+            .directionBCanvas()
+            .navigationTitle("Monthly Statement")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) {
+                        dismiss()
+                    }
+                    .accessibilityLabel("Close Monthly Statement")
+                    .accessibilityIdentifier("monthly-statement-close-button")
+                }
+            }
         }
-        .directionBCanvas()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sensitiveSceneCover()
         .accessibilityIdentifier("monthly-statement-sheet")
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("MONTHLY STATEMENT · \(statement.currencyCode)")
-                    .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                Text(statement.fullLabel)
-                    .font(DirectionBFont.cardTitle)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-            }
+    private var statementPeriodHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(statement.fullLabel)
+                .font(DirectionBFont.cardTitle)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 8)
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        DirectionBColor.surface,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Monthly Statement")
-            .accessibilityIdentifier("monthly-statement-close-button")
+            Text(statement.currencyCode)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .directionBSingleLineReadout()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     private var threeUpSummaryCards: some View {
@@ -185,12 +172,12 @@ struct MonthlyStatementSheet: View {
                                     .font(DirectionBFont.monoSmall)
                                     .foregroundStyle(DirectionBColor.inkPrimary)
                                     .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 Text("\(split.transactionCount) \(split.transactionCount == 1 ? "entry" : "entries")")
                                     .font(DirectionBFont.monoEyebrow)
                                     .foregroundStyle(DirectionBColor.inkMuted)
                             }
-
-                            Spacer(minLength: 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(
@@ -202,6 +189,7 @@ struct MonthlyStatementSheet: View {
                                 )
                                 .font(DirectionBFont.monoSmall)
                                 .foregroundStyle(DirectionBColor.inkPrimary)
+                                .directionBSingleLineReadout()
 
                                 if split.inflowMinorUnits > .zero {
                                     Text(
@@ -213,6 +201,7 @@ struct MonthlyStatementSheet: View {
                                     )
                                     .font(DirectionBFont.monoEyebrow)
                                     .foregroundStyle(DirectionBColor.green)
+                                    .directionBSingleLineReadout()
                                 }
                             }
                         }

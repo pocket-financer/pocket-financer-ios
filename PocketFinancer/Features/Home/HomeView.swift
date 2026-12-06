@@ -218,8 +218,6 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    homeHeaderBar
-
                     if let active = liveEngine?.activeAlert {
                         HomeLiveEngineStrip(snapshot: active) {
                             liveEngine?.presentInspector()
@@ -265,7 +263,41 @@ struct HomeView: View {
                 .padding(.bottom, 24)
             }
             .directionBCanvas()
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 8) {
+                        RamsCounterbalanceMark(size: 22)
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Pocket Financer")
+                                .font(DirectionBFont.cardTitle)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .lineLimit(1)
+
+                            Text("ON-DEVICE · \(primaryCurrency.currentCode)")
+                                .font(DirectionBFont.monoEyebrow)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 4)
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingManualImport = true
+                    } label: {
+                        Label("Alert", systemImage: "plus")
+                            .labelStyle(.titleAndIcon)
+                            .font(DirectionBFont.caption.weight(.medium))
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                    }
+                    .accessibilityLabel("Import Alert")
+                    .accessibilityIdentifier("home-import-alert-button")
+                }
+            }
             .onAppear {
                 selectedPrimaryCurrency = primaryCurrency.currentCode
             }
@@ -281,51 +313,6 @@ struct HomeView: View {
             .sheet(item: $selectedReceiptTransaction) { transaction in
                 VerifiedLedgerReceiptSheet(transaction: transaction)
             }
-        }
-    }
-
-    private var homeHeaderBar: some View {
-        HStack(spacing: 10) {
-            RamsCounterbalanceMark(size: 24)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Pocket Financer")
-                    .font(DirectionBFont.cardTitle)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .lineLimit(1)
-
-                Text("ON-DEVICE · \(primaryCurrency.currentCode)")
-                    .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            Button {
-                showingManualImport = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Alert")
-                        .font(DirectionBFont.caption.weight(.medium))
-                }
-                .foregroundStyle(DirectionBColor.inkPrimary)
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(
-                    DirectionBColor.surface,
-                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Import Alert")
-            .accessibilityIdentifier("home-import-alert-button")
         }
     }
 
@@ -455,6 +442,7 @@ private struct HomeLiveEngineStrip: View {
             .accessibilityIdentifier("home-live-inspect-button")
         }
         .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .frame(minHeight: 40)
         .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
         .accessibilityElement(children: .contain)
@@ -475,7 +463,7 @@ private struct HomeNeedsReviewStrip: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(reviewCount) alert\(reviewCount == 1 ? "" : "s") need review")
+                    Text("\(reviewCount) alert\(reviewCount == 1 ? "" : "s") need\(reviewCount == 1 ? "s" : "") review")
                         .font(DirectionBFont.bodyMedium)
                         .foregroundStyle(DirectionBColor.inkPrimary)
                     Text("Tap words in source alert to ground fields")
@@ -540,7 +528,7 @@ private struct HomeActivityRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(amountText)
-                .font(DirectionBFont.monoSmall)
+                .font(DirectionBFont.tabularMono(.footnote, weight: .semibold))
                 .foregroundStyle(item.direction == .credit ? DirectionBColor.green : DirectionBColor.inkPrimary)
                 .directionBSingleLineReadout()
         }

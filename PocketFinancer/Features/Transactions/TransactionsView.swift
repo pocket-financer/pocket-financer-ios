@@ -31,8 +31,6 @@ struct TransactionsView: View {
 
     @Binding private var timelineJumpDay: HeatmapDayKey?
     @State private var searchText = ""
-    @State private var isSearchExpanded = false
-    @FocusState private var isSearchFieldFocused: Bool
     @State private var directionFilter: TimelineDirectionFilter = .all
     @State private var selectedAccountFilter: TransactionAccountFilter = .all
     @State private var showingManualImport = false
@@ -133,28 +131,48 @@ struct TransactionsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                stickyTopChrome
-                DirectionBHairlineRule()
-
-                ScrollViewReader { scrollProxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            pinnedActiveSection
-                            timelineBodySection
-                        }
-                        .padding(.bottom, 24)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        pinnedActiveSection
+                        timelineBodySection
                     }
-                    .onAppear {
-                        applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
-                    }
-                    .onChange(of: timelineJumpDay) { _, _ in
-                        applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
-                    }
+                    .padding(.bottom, 24)
+                }
+                .accessibilityIdentifier("transactions-header")
+                .task(id: timelineJumpDay) {
+                    await applyTimelineJumpIfNeeded(scrollProxy: scrollProxy)
                 }
             }
             .directionBCanvas()
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationTitle("Transactions")
+            .searchable(text: $searchText, prompt: "Merchant, amount, account…")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingManualImport = true
+                    } label: {
+                        Label("Import", systemImage: "plus")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .accessibilityLabel("Import Alert")
+                    .accessibilityIdentifier("import-alert-button")
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    filterStrip
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    DirectionBHairlineRule()
+                }
+                .background(DirectionBColor.canvas)
+            }
+            .onChange(of: searchText) { _, newValue in
+                if !newValue.isEmpty {
+                    timelineJumpDay = nil
+                }
+            }
             .onChange(of: accounts.map(\.id)) { _, accountIDs in
                 if case .account(let selectedID) = selectedAccountFilter,
                     !accountIDs.contains(selectedID)
@@ -179,117 +197,22 @@ struct TransactionsView: View {
                         )
                     )
                 case .transactionEdit(let transaction):
-                    VerifiedLedgerReceiptSheet(transaction: transaction)
+                    UnifiedGroundedEditorSheet(
+                        entryPoint: .edit(
+                            transaction: transaction,
+                            sourceAlert: alerts.first { $0.id == transaction.sourceAlertID },
+                            onCancel: { activeReviewTarget = nil },
+                            onSaved: { activeReviewTarget = nil }
+                        )
+                    )
                 case .alertDetail(let alert):
                     NavigationStack {
                         AlertProcessingDetailView(alert: alert)
                     }
+                    .sensitiveSceneCover()
                 }
             }
         }
-    }
-
-    private var stickyTopChrome: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if isSearchExpanded {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(DirectionBColor.inkMuted)
-
-                    TextField("Merchant, amount, account…", text: $searchText)
-                        .font(DirectionBFont.body)
-                        .foregroundStyle(DirectionBColor.inkPrimary)
-                        .focused($isSearchFieldFocused)
-                        .submitLabel(.search)
-                        .accessibilityIdentifier("transactions-search-field")
-
-                    Button {
-                        searchText = ""
-                        isSearchExpanded = false
-                        isSearchFieldFocused = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close Search")
-                    .accessibilityIdentifier("transactions-search-close-button")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
-            } else {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Transactions")
-                            .font(DirectionBFont.cardTitle)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                        Text("CHRONOLOGICAL TIMELINE")
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("transactions-header")
-
-                    Spacer(minLength: 8)
-
-                    Button {
-                        isSearchExpanded = true
-                        isSearchFieldFocused = true
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                DirectionBColor.surface,
-                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Search Transactions")
-                    .accessibilityIdentifier("transactions-search-button")
-
-                    Button {
-                        showingManualImport = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("Import")
-                                .font(DirectionBFont.caption.weight(.medium))
-                        }
-                        .foregroundStyle(DirectionBColor.inkPrimary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background(
-                            DirectionBColor.surface,
-                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                                .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Import Alert")
-                    .accessibilityIdentifier("import-alert-button")
-                }
-            }
-
-            filterStrip
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(DirectionBColor.canvas)
     }
 
     private var filterStrip: some View {
@@ -301,6 +224,7 @@ struct TransactionsView: View {
                         isSelected: directionFilter == option,
                         identifier: "timeline-filter-dir-\(option.rawValue)"
                     ) {
+                        timelineJumpDay = nil
                         directionFilter = option
                     }
                 }
@@ -314,6 +238,7 @@ struct TransactionsView: View {
                     isSelected: selectedAccountFilter == .all,
                     identifier: "timeline-filter-account-all"
                 ) {
+                    timelineJumpDay = nil
                     selectedAccountFilter = .all
                 }
 
@@ -324,6 +249,7 @@ struct TransactionsView: View {
                         isSelected: selectedAccountFilter == filter,
                         identifier: "timeline-filter-account-\(account.id.uuidString.lowercased())"
                     ) {
+                        timelineJumpDay = nil
                         selectedAccountFilter = filter
                     }
                 }
@@ -334,6 +260,7 @@ struct TransactionsView: View {
                         isSelected: selectedAccountFilter == .unknown,
                         identifier: "timeline-filter-account-unknown"
                     ) {
+                        timelineJumpDay = nil
                         selectedAccountFilter = .unknown
                     }
                 }
@@ -387,6 +314,7 @@ struct TransactionsView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(processingAlerts.enumerated()), id: \.element.id) { index, alert in
                             Button {
+                                timelineJumpDay = nil
                                 activeReviewTarget = .alertDetail(alert)
                             } label: {
                                 AlertQueueRow(alert: alert)
@@ -440,6 +368,7 @@ struct TransactionsView: View {
 
             ForEach(Array(reviewTransactions.enumerated()), id: \.element.id) { index, transaction in
                 Button {
+                    timelineJumpDay = nil
                     activeReviewTarget = .transactionEdit(transaction)
                 } label: {
                     ReviewTransactionRow(transaction: transaction)
@@ -457,6 +386,7 @@ struct TransactionsView: View {
                 let reviewCase = activeReviewCase(for: alert)
                 let preview = reviewPreview(for: alert, reviewCase: reviewCase)
                 Button {
+                    timelineJumpDay = nil
                     if let reviewCase {
                         activeReviewTarget = .reviewCase(reviewCase, alert)
                     } else {
@@ -475,14 +405,14 @@ struct TransactionsView: View {
                 }
             }
         }
+        .background(
+            DirectionBColor.surface,
+            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+        )
         .clipShape(RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
                 .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-        )
-        .background(
-            DirectionBColor.surface,
-            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
         )
         .accessibilityIdentifier("transactions-needs-review-card")
     }
@@ -511,27 +441,28 @@ struct TransactionsView: View {
                             isJumpTarget: timelineJumpDay == section.dayKey
                         )
                         .id(section.dayKey)
+                        .onTapGesture {
+                            timelineJumpDay = nil
+                        }
 
-                        ZStack(alignment: .topLeading) {
-                            Rectangle()
-                                .fill(DirectionBColor.ruleStrong)
-                                .frame(width: 1)
-                                .padding(.leading, 41.5)
-                                .padding(.vertical, 22)
-                                .accessibilityHidden(true)
-
-                            VStack(spacing: 8) {
-                                ForEach(section.entries) { entry in
-                                    TimelineEntryCardRow(entry: entry) {
-                                        if let transaction = lookup[entry.id] {
-                                            selectedReceiptTransaction = transaction
-                                        }
+                        VStack(spacing: 0) {
+                            ForEach(Array(section.entries.enumerated()), id: \.element.id) { index, entry in
+                                TimelineEntryCardRow(
+                                    entry: entry,
+                                    isEdited: lookup[entry.id]?.isEdited ?? false,
+                                    isFirst: index == 0,
+                                    isLast: index == section.entries.count - 1,
+                                    hasMultipleEntries: section.entries.count > 1
+                                ) {
+                                    timelineJumpDay = nil
+                                    if let transaction = lookup[entry.id] {
+                                        selectedReceiptTransaction = transaction
                                     }
                                 }
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
                     }
                 }
             }
@@ -558,6 +489,7 @@ struct TransactionsView: View {
 
             if isFiltered {
                 Button {
+                    timelineJumpDay = nil
                     searchText = ""
                     directionFilter = .all
                     selectedAccountFilter = .all
@@ -580,17 +512,15 @@ struct TransactionsView: View {
         .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
     }
 
-    private func applyTimelineJumpIfNeeded(scrollProxy: ScrollViewProxy) {
+    private func applyTimelineJumpIfNeeded(scrollProxy: ScrollViewProxy) async {
         guard let targetDay = timelineJumpDay else { return }
         searchText = ""
-        isSearchExpanded = false
         directionFilter = .all
         selectedAccountFilter = .all
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(60))
-            withAnimation(.easeOut(duration: 0.2)) {
-                scrollProxy.scrollTo(targetDay, anchor: .top)
-            }
+        try? await Task.sleep(for: .milliseconds(60))
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            scrollProxy.scrollTo(targetDay, anchor: .top)
         }
     }
 
@@ -626,8 +556,50 @@ private struct TimelineDateHeaderBand: View {
     let section: TimelineDaySection
     let isJumpTarget: Bool
 
+    private var headingView: some View {
+        Text(isJumpTarget ? "\(section.heading) · JUMPED" : section.heading)
+            .font(DirectionBFont.monoBadge)
+            .foregroundStyle(isJumpTarget ? DirectionBColor.vermilion : DirectionBColor.inkPrimary)
+            .directionBSingleLineReadout()
+    }
+
+    private var totalTokens: [(id: String, text: String, color: Color)] {
+        var items: [(id: String, text: String, color: Color)] = []
+        for total in section.currencyTotals {
+            if total.inflowMinorUnits > .zero {
+                items.append(
+                    (
+                        id: "\(total.currencyCode)-in",
+                        text: CashFlowFormatters.signedAmount(
+                            minorUnits: total.inflowMinorUnits,
+                            currencyCode: total.currencyCode,
+                            signed: true
+                        ),
+                        color: DirectionBColor.green
+                    )
+                )
+            }
+            if total.outflowMinorUnits > .zero {
+                items.append(
+                    (
+                        id: "\(total.currencyCode)-out",
+                        text: CashFlowFormatters.signedAmount(
+                            minorUnits: -total.outflowMinorUnits,
+                            currencyCode: total.currencyCode,
+                            signed: true
+                        ),
+                        color: DirectionBColor.inkMuted
+                    )
+                )
+            }
+        }
+        return items
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        let tokens = totalTokens
+
+        return VStack(spacing: 0) {
             DirectionBHairlineRule()
 
             HStack(spacing: 0) {
@@ -637,41 +609,34 @@ private struct TimelineDateHeaderBand: View {
                         .frame(width: 3)
                 }
 
-                HStack(spacing: 8) {
-                    Text(isJumpTarget ? "\(section.heading) · JUMPED" : section.heading)
-                        .font(DirectionBFont.monoBadge)
-                        .foregroundStyle(isJumpTarget ? DirectionBColor.vermilion : DirectionBColor.inkPrimary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 8)
-
-                    HStack(spacing: 10) {
-                        ForEach(section.currencyTotals) { total in
-                            if total.inflowMinorUnits > .zero {
-                                Text(
-                                    CashFlowFormatters.signedAmount(
-                                        minorUnits: total.inflowMinorUnits,
-                                        currencyCode: total.currencyCode,
-                                        signed: true
-                                    )
-                                )
-                                .foregroundStyle(DirectionBColor.green)
-                                .directionBSingleLineReadout()
-                            }
-                            if total.outflowMinorUnits > .zero {
-                                Text(
-                                    CashFlowFormatters.signedAmount(
-                                        minorUnits: -total.outflowMinorUnits,
-                                        currencyCode: total.currencyCode,
-                                        signed: true
-                                    )
-                                )
-                                .foregroundStyle(DirectionBColor.inkMuted)
-                                .directionBSingleLineReadout()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        headingView
+                        Spacer(minLength: 8)
+                        HStack(spacing: 10) {
+                            ForEach(tokens, id: \.id) { token in
+                                Text(token.text)
+                                    .foregroundStyle(token.color)
+                                    .directionBSingleLineReadout()
                             }
                         }
+                        .font(DirectionBFont.monoEyebrow)
                     }
-                    .font(DirectionBFont.monoEyebrow)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        headingView
+                        if !tokens.isEmpty {
+                            TimelineTotalFlowLayout(horizontalSpacing: 10, verticalSpacing: 2) {
+                                ForEach(tokens, id: \.id) { token in
+                                    Text(token.text)
+                                        .foregroundStyle(token.color)
+                                        .directionBSingleLineReadout()
+                                }
+                            }
+                            .font(DirectionBFont.monoEyebrow)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, isJumpTarget ? 13 : 16)
                 .padding(.vertical, 8)
@@ -684,8 +649,68 @@ private struct TimelineDateHeaderBand: View {
     }
 }
 
+private struct TimelineTotalFlowLayout: Layout {
+    let horizontalSpacing: CGFloat
+    let verticalSpacing: CGFloat
+
+    nonisolated func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var measuredWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            measuredWidth = max(measuredWidth, currentX + size.width)
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+
+        return CGSize(width: proposal.width ?? measuredWidth, height: currentY + rowHeight)
+    }
+
+    nonisolated func placeSubviews(
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+    }
+}
+
 private struct TimelineEntryCardRow: View {
+    private static let railWidth: CGFloat = 64
+
     let entry: TimelineLedgerEntry
+    let isEdited: Bool
+    let isFirst: Bool
+    let isLast: Bool
+    let hasMultipleEntries: Bool
     let onTap: () -> Void
 
     private var isCredit: Bool { entry.direction == .credit }
@@ -701,28 +726,43 @@ private struct TimelineEntryCardRow: View {
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 12) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(isCredit ? DirectionBColor.green : DirectionBColor.vermilion)
-                        .frame(width: 6, height: 6)
+            HStack(alignment: .center, spacing: 12) {
+                ZStack {
+                    if hasMultipleEntries {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                                .fill(isFirst ? Color.clear : DirectionBColor.ruleStrong)
+                                .frame(width: 1)
+                            Rectangle()
+                                .fill(isLast ? Color.clear : DirectionBColor.ruleStrong)
+                                .frame(width: 1)
+                        }
                         .accessibilityHidden(true)
+                    }
 
-                    Text(entry.timeText)
-                        .font(DirectionBFont.monoTimestamp)
-                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(isCredit ? DirectionBColor.green : DirectionBColor.vermilion)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+
+                        Text(entry.timeText)
+                            .font(DirectionBFont.monoTimestamp)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .directionBSingleLineReadout()
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(
+                        DirectionBColor.canvas,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                    )
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(
-                    DirectionBColor.canvas,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                )
-                .frame(width: 52)
+                .frame(minWidth: Self.railWidth)
 
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -731,22 +771,39 @@ private struct TimelineEntryCardRow: View {
                             .foregroundStyle(DirectionBColor.inkPrimary)
                             .lineLimit(1)
 
-                        Text(entry.accountLabel)
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(entry.accountLabel)
+                                .font(DirectionBFont.monoEyebrow)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                                .lineLimit(1)
+
+                            if isEdited {
+                                Text("EDITED")
+                                    .font(DirectionBFont.monoEyebrow)
+                                    .foregroundStyle(DirectionBColor.inkMuted)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        DirectionBColor.surfaceRecessed,
+                                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    )
+                                    .directionBSingleLineReadout()
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     Text(amountText)
-                        .font(DirectionBFont.monoSmall)
+                        .font(DirectionBFont.tabularMono(.footnote, weight: .semibold))
                         .foregroundStyle(isCredit ? DirectionBColor.green : DirectionBColor.inkPrimary)
                         .directionBSingleLineReadout()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+                .padding(.vertical, 4)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -930,7 +987,7 @@ private struct ReviewTransactionRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(amountString)
-                .font(DirectionBFont.monoSmall)
+                .font(DirectionBFont.tabularMono(.footnote, weight: .semibold))
                 .foregroundStyle(DirectionBColor.inkPrimary)
                 .directionBSingleLineReadout()
 

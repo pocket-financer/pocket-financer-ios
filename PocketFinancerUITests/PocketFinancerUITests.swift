@@ -13,10 +13,10 @@ final class PocketFinancerUITests: XCTestCase {
         let summaryCard = app.descendants(matching: .any)["monthly-summary"]
         XCTAssertTrue(summaryCard.waitForExistence(timeout: 6) || app.buttons["Out"].waitForExistence(timeout: 4))
 
-        let transactionsTab = app.buttons["tab-transactions"]
+        let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 10))
         transactionsTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         importSampleAlert(in: app)
 
@@ -56,17 +56,17 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(confirmButton.isEnabled)
         confirmButton.tap()
 
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
     func testDirectReviewRejectRemovesAlertFromNeedsReview() throws {
         let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
-        let transactionsTab = app.buttons["tab-transactions"]
+        let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         importSampleAlert(in: app)
 
@@ -81,17 +81,17 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(rejectButton, in: app, maximumSwipes: 8))
         rejectButton.tap()
 
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
     func testAccountFilterMenuShowsPillFiltersTransactionsAndClears() throws {
         let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
-        let transactionsTab = app.buttons["tab-transactions"]
+        let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
         // First account + transaction (default sample alert: HDFC a/c XXXXXX0000 at Demo Store)
         importSampleAlert(in: app)
@@ -161,7 +161,7 @@ final class PocketFinancerUITests: XCTestCase {
     func testPrivacyShieldClearsOnLaunchAndReactivation() throws {
         let app = launchResetApp(completedOnboarding: true)
         let privacyShield = app.descendants(matching: .any)["privacy-shield"]
-        let homeTab = app.buttons["tab-home"]
+        let homeTab = app.tabBars.buttons["Home"]
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertTrue(waitForHittable(homeTab, timeout: 15))
@@ -185,7 +185,7 @@ final class PocketFinancerUITests: XCTestCase {
         let app = launchResetApp()
         completeOnboarding(in: app)
 
-        let settingsTab = app.buttons["tab-settings"]
+        let settingsTab = app.tabBars.buttons["Settings"]
         XCTAssertTrue(waitForHittable(settingsTab, timeout: 10))
         settingsTab.tap()
 
@@ -231,7 +231,7 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["store-unavailable-title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["store-unavailable-preservation-message"].exists)
         XCTAssertTrue(app.buttons["retry-local-store"].exists)
-        XCTAssertFalse(app.buttons["tab-home"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
         XCTAssertFalse(app.buttons["erase-all-data"].exists)
     }
 
@@ -327,7 +327,7 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(confirmButton.isEnabled)
         confirmButton.tap()
 
-        XCTAssertTrue(app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
         XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
     }
 
@@ -362,7 +362,15 @@ final class PocketFinancerUITests: XCTestCase {
         let finishButton = app.buttons["onboarding-finish"]
         XCTAssertTrue(waitForHittable(finishButton, timeout: 5))
         finishButton.tap()
-        XCTAssertTrue(app.buttons["tab-home"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor
+    private func waitForTransactionsScreen(in app: XCUIApplication) -> Bool {
+        if app.navigationBars["Transactions"].waitForExistence(timeout: 10) {
+            return true
+        }
+        return app.descendants(matching: .any)["transactions-header"].waitForExistence(timeout: 2)
     }
 
     @MainActor

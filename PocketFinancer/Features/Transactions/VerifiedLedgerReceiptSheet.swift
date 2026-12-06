@@ -4,6 +4,7 @@ import SwiftUI
 
 struct VerifiedLedgerReceiptSheet: View {
     @Bindable var transaction: Transaction
+    var isEmbeddedInNavigationStack = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
@@ -12,6 +13,13 @@ struct VerifiedLedgerReceiptSheet: View {
     @State private var showingDeleteConfirmation = false
     @State private var isDeleting = false
     @State private var deletionError: String?
+
+    private static let occurredAtFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd · HH:mm"
+        return formatter
+    }()
 
     var body: some View {
         Group {
@@ -22,51 +30,18 @@ struct VerifiedLedgerReceiptSheet: View {
                         sourceAlert: sourceAlert,
                         onCancel: { isEditing = false },
                         onSaved: { isEditing = false }
-                    )
+                    ),
+                    isEmbeddedInNavigationStack: isEmbeddedInNavigationStack
                 )
+            } else if isEmbeddedInNavigationStack {
+                receiptContent
             } else {
                 NavigationStack {
-                    VStack(spacing: 0) {
-                        headerBar
-                        DirectionBHairlineRule()
-
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                heroCard
-                                metadataCard
-                                localEvidenceSection
-                                deleteButton
-                            }
-                            .padding(16)
-                        }
-                    }
-                    .directionBCanvas()
-                    .toolbarVisibility(.hidden, for: .navigationBar)
-                    .confirmationDialog(
-                        "Delete this transaction?",
-                        isPresented: $showingDeleteConfirmation,
-                        titleVisibility: .visible
-                    ) {
-                        Button("Delete Transaction", role: .destructive) {
-                            deleteTransaction()
-                        }
-                    } message: {
-                        Text("Its source alert remains locally available for review.")
-                    }
-                    .alert(
-                        "Transaction Not Deleted",
-                        isPresented: Binding(
-                            get: { deletionError != nil },
-                            set: { if !$0 { deletionError = nil } }
-                        )
-                    ) {
-                        Button("OK", role: .cancel) {}
-                    } message: {
-                        Text(deletionError ?? "")
-                    }
+                    receiptContent
                 }
             }
         }
+        .sensitiveSceneCover()
         .task(id: transaction.id) {
             loadSourceAlert()
         }
@@ -75,57 +50,60 @@ struct VerifiedLedgerReceiptSheet: View {
         .accessibilityIdentifier("verified-ledger-receipt-sheet")
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            Text("VERIFIED LEDGER RECEIPT")
-                .font(DirectionBFont.monoEyebrow)
-                .foregroundStyle(DirectionBColor.inkMuted)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            Button {
-                isEditing = true
-            } label: {
-                Text("Edit")
-                    .font(DirectionBFont.caption.weight(.medium))
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(
-                        DirectionBColor.surface,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                    )
+    private var receiptContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                heroCard
+                metadataCard
+                localEvidenceSection
+                deleteButton
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("receipt-edit-button")
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        DirectionBColor.surface,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Receipt")
-            .accessibilityIdentifier("receipt-close-button")
+            .padding(16)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .directionBCanvas()
+        .navigationTitle(transaction.reviewState == .confirmed ? "Verified Receipt" : "Ledger Receipt")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isEmbeddedInNavigationStack {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close Receipt")
+                    .accessibilityIdentifier("receipt-close-button")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit") {
+                    isEditing = true
+                }
+                .accessibilityIdentifier("receipt-edit-button")
+            }
+        }
+        .confirmationDialog(
+            "Delete this transaction?",
+            isPresented: $showingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Transaction", role: .destructive) {
+                deleteTransaction()
+            }
+        } message: {
+            Text("Its source alert remains locally available for review.")
+        }
+        .alert(
+            "Transaction Not Deleted",
+            isPresented: Binding(
+                get: { deletionError != nil },
+                set: { if !$0 { deletionError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deletionError ?? "")
+        }
     }
 
     private var heroCard: some View {
@@ -309,9 +287,6 @@ struct VerifiedLedgerReceiptSheet: View {
     }
 
     private func formattedOccurredAt(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd · HH:mm"
-        return formatter.string(from: date)
+        Self.occurredAtFormatter.string(from: date)
     }
 }

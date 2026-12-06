@@ -161,6 +161,36 @@ extension View {
     }
 }
 
+enum AppTab: String, CaseIterable, Identifiable, Sendable {
+    case home
+    case transactions
+    case settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home:
+            "Home"
+        case .transactions:
+            "Transactions"
+        case .settings:
+            "Settings"
+        }
+    }
+
+    func systemImage(isSelected: Bool) -> String {
+        switch self {
+        case .home:
+            isSelected ? "square.grid.2x2.fill" : "square.grid.2x2"
+        case .transactions:
+            isSelected ? "list.bullet.rectangle.portrait.fill" : "list.bullet.rectangle.portrait"
+        case .settings:
+            isSelected ? "gearshape.fill" : "gearshape"
+        }
+    }
+}
+
 private struct MainTabView: View {
     @State private var selectedTab: AppTab = .home
     @State private var timelineJumpDay: HeatmapDayKey?
@@ -186,52 +216,47 @@ private struct MainTabView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabView(selection: $selectedTab) {
-                Tab(
-                    AppTab.home.title,
-                    systemImage: AppTab.home.systemImage(isSelected: selectedTab == .home),
-                    value: .home
-                ) {
-                    HomeView(
-                        onOpenTimeline: { jumpDay in
-                            timelineJumpDay = jumpDay
-                            selectedTab = .transactions
-                        },
-                        onOpenReviewQueue: {
-                            timelineJumpDay = nil
-                            selectedTab = .transactions
-                        }
-                    )
-                    .toolbarVisibility(.hidden, for: .tabBar)
-                }
-
-                Tab(
-                    AppTab.transactions.title,
-                    systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
-                    value: .transactions
-                ) {
-                    TransactionsView(timelineJumpDay: $timelineJumpDay)
-                        .toolbarVisibility(.hidden, for: .tabBar)
-                }
-
-                Tab(
-                    AppTab.settings.title,
-                    systemImage: AppTab.settings.systemImage(isSelected: selectedTab == .settings),
-                    value: .settings
-                ) {
-                    SettingsView()
-                        .toolbarVisibility(.hidden, for: .tabBar)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: selectedTab) { _, newTab in
-                if newTab != .transactions {
-                    timelineJumpDay = nil
-                }
+        TabView(selection: $selectedTab) {
+            Tab(
+                AppTab.home.title,
+                systemImage: AppTab.home.systemImage(isSelected: selectedTab == .home),
+                value: .home
+            ) {
+                HomeView(
+                    onOpenTimeline: { jumpDay in
+                        timelineJumpDay = jumpDay
+                        selectedTab = .transactions
+                    },
+                    onOpenReviewQueue: {
+                        timelineJumpDay = nil
+                        selectedTab = .transactions
+                    }
+                )
             }
 
-            DirectionBTabBar(selectedTab: $selectedTab, reviewCount: reviewCount)
+            Tab(
+                AppTab.transactions.title,
+                systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
+                value: .transactions
+            ) {
+                TransactionsView(timelineJumpDay: $timelineJumpDay)
+            }
+            .badge(reviewCount > 0 ? reviewCount : 0)
+
+            Tab(
+                AppTab.settings.title,
+                systemImage: AppTab.settings.systemImage(isSelected: selectedTab == .settings),
+                value: .settings
+            ) {
+                SettingsView()
+            }
+        }
+        .tint(DirectionBColor.vermilion)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab != .transactions {
+                timelineJumpDay = nil
+            }
         }
         .accessibilityIdentifier("main-tab-view")
     }

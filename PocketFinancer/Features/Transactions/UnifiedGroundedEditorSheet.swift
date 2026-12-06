@@ -2,6 +2,14 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+private enum EditorInputFocus: Hashable {
+    case merchant
+    case amount
+    case newAccountName
+    case newAccountBank
+    case newAccountSuffix
+}
+
 struct UnifiedGroundedEditorSheet: View {
     enum EntryPoint {
         case review(reviewCase: SmsReviewCase, sourceAlert: InboxAlert?, onFinished: () -> Void)
@@ -9,10 +17,12 @@ struct UnifiedGroundedEditorSheet: View {
     }
 
     let entryPoint: EntryPoint
+    var isEmbeddedInNavigationStack = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Account.name) private var accounts: [Account]
+    @FocusState private var focusedInput: EditorInputFocus?
 
     @State private var reviewDetails: SmsReviewDetails?
     @State private var loadedAlert: InboxAlert?
@@ -22,49 +32,87 @@ struct UnifiedGroundedEditorSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                headerBar
-                DirectionBHairlineRule()
-
-                if loading {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("Loading saved alert…")
-                            .font(DirectionBFont.body)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let draft {
-                    editorScrollBody(draft)
-                } else {
-                    unavailableReviewBody
+        Group {
+            if isEmbeddedInNavigationStack {
+                editorContent
+            } else {
+                NavigationStack {
+                    editorContent
                 }
-            }
-            .directionBCanvas()
-            .toolbarVisibility(.hidden, for: .navigationBar)
-            .task {
-                await loadInitialState()
-            }
-            .alert(
-                "Could Not Save",
-                isPresented: Binding(
-                    get: { errorMessage != nil },
-                    set: { if !$0 { errorMessage = nil } }
-                )
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
             }
         }
         .sensitiveSceneCover()
         .accessibilityIdentifier("unified-grounded-editor-sheet")
     }
 
+    private var editorContent: some View {
+        Group {
+            if loading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("Loading saved alert…")
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let draft {
+                editorScrollBody(draft)
+            } else {
+                unavailableReviewBody
+            }
+        }
+        .directionBCanvas()
+        .navigationTitle(navigationTitleText)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isEmbeddedInNavigationStack || isEditMode {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        handleCancel()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("grounded-editor-close-button")
+                }
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    focusedInput = nil
+                }
+                .font(DirectionBFont.caption.weight(.semibold))
+                .foregroundStyle(DirectionBColor.vermilion)
+            }
+        }
+        .task {
+            await loadInitialState()
+        }
+        .alert(
+            "Could Not Save",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
     private var isEditMode: Bool {
         if case .edit = entryPoint { return true }
         return false
+    }
+
+    private var navigationTitleText: String {
+        switch entryPoint {
+        case .review:
+            return "Grounded Review"
+        case .edit(let transaction, _, _, _):
+            return transaction.reviewState == .needsReview ? "Confirm Transaction" : "Edit Transaction"
+        }
     }
 
     private var resolvedSourceAlert: InboxAlert? {
@@ -76,7 +124,7 @@ struct UnifiedGroundedEditorSheet: View {
         }
     }
 
-    private var headerBar: some View {
+    private var headerContextLine: String {
         let sender = resolvedSourceAlert?.sender.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let timestampText: String = {
             switch entryPoint {
@@ -88,45 +136,7 @@ struct UnifiedGroundedEditorSheet: View {
                 return transaction.occurredAt.formatted(date: .abbreviated, time: .shortened)
             }
         }()
-
-        let titleLine = !sender.isEmpty && !isEditMode ? "\(sender) · \(timestampText)" : timestampText
-
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(isEditMode ? "EDIT GROUNDED FIELDS · IOS" : "GROUNDED WORD REVIEW")
-                    .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.vermilion)
-
-                Text(titleLine)
-                    .font(DirectionBFont.cardTitle)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            Button {
-                handleCancel()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        DirectionBColor.surface,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close")
-            .accessibilityIdentifier("grounded-editor-close-button")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        return !sender.isEmpty && !isEditMode ? "\(sender) · \(timestampText)" : timestampText
     }
 
     private func editorScrollBody(_ currentDraft: GroundedEditorDraft) -> some View {
@@ -142,10 +152,24 @@ struct UnifiedGroundedEditorSheet: View {
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var contextBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(isEditMode ? "EDIT GROUNDED FIELDS" : "GROUNDED WORD REVIEW")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.vermilion)
+
+                Spacer(minLength: 8)
+
+                Text(headerContextLine)
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+            }
+
             if case .review = entryPoint {
                 let reasonText = reviewReasonSummary
                 (Text("Why review: ")
@@ -169,11 +193,18 @@ struct UnifiedGroundedEditorSheet: View {
                     }
                     .accessibilityIdentifier("open-processing-details")
                 }
-            } else {
-                Text("Select a field below and tap words in the source alert to update this saved transaction.")
-                    .font(DirectionBFont.caption)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else if case .edit(let transaction, _, _, _) = entryPoint {
+                if transaction.reviewState == .needsReview {
+                    Text(transaction.ownerReviewReason)
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Select a field below and tap words in the source alert to update this saved transaction.")
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(12)
@@ -213,7 +244,7 @@ struct UnifiedGroundedEditorSheet: View {
                                 .font(DirectionBFont.monoEyebrow)
                                 .foregroundStyle(fieldColor)
 
-                            Text(currentDraft.fieldDisplayValue(for: field))
+                            Text(currentDraft.fieldDisplayValue(for: field, accounts: accounts))
                                 .font(DirectionBFont.caption.weight(.medium))
                                 .foregroundStyle(DirectionBColor.inkPrimary)
                                 .lineLimit(1)
@@ -273,20 +304,26 @@ struct UnifiedGroundedEditorSheet: View {
         current: TransactionDirection?
     ) -> some View {
         let isSelected = current == target
-        let fillColor = target == .debit ? DirectionBColor.vermilion : DirectionBColor.green
-        let selectedInk = Color(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0)
+        let fillColor = target == .debit ? DirectionBColor.vermilionSoft : DirectionBColor.greenSoft
+        let borderColor = target == .debit ? DirectionBColor.vermilion : DirectionBColor.green
         return Button {
             draft?.setDirection(target)
         } label: {
             Text(title)
                 .font(DirectionBFont.monoBadge)
-                .foregroundStyle(isSelected ? selectedInk : DirectionBColor.inkMuted)
+                .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(fillColor)
+                    }
+                }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(borderColor, lineWidth: 1.5)
                     }
                 }
         }
@@ -330,7 +367,10 @@ struct UnifiedGroundedEditorSheet: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(style.border, lineWidth: DirectionBRadius.hairline)
+                                    .strokeBorder(
+                                        style.border,
+                                        lineWidth: owner == nil ? DirectionBRadius.hairline : 1.5
+                                    )
                             )
                     }
                     .buttonStyle(.plain)
@@ -387,6 +427,7 @@ struct UnifiedGroundedEditorSheet: View {
                             "Merchant name",
                             text: binding(\.customMerchant, default: currentDraft.customMerchant)
                         )
+                        .focused($focusedInput, equals: .merchant)
                         .font(DirectionBFont.body)
                         .padding(10)
                         .background(
@@ -401,13 +442,52 @@ struct UnifiedGroundedEditorSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("AMOUNT (\(currentDraft.currencyCode))")
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
+                        HStack(spacing: 8) {
+                            Text("AMOUNT")
+                                .font(DirectionBFont.monoEyebrow)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+
+                            Spacer(minLength: 8)
+
+                            Menu {
+                                ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
+                                    Button {
+                                        draft?.currencyCode = code
+                                    } label: {
+                                        if code == currentDraft.currencyCode {
+                                            Label(code, systemImage: "checkmark")
+                                        } else {
+                                            Text(code)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(currentDraft.currencyCode)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .font(DirectionBFont.monoBadge)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    DirectionBColor.canvas,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                                )
+                            }
+                            .accessibilityIdentifier("editor-currency-picker")
+                        }
+
                         TextField(
                             "0.00",
                             text: binding(\.customAmountText, default: currentDraft.customAmountText)
                         )
+                        .focused($focusedInput, equals: .amount)
                         .keyboardType(.decimalPad)
                         .font(DirectionBFont.monoSmall)
                         .padding(10)
@@ -422,20 +502,28 @@ struct UnifiedGroundedEditorSheet: View {
                         .accessibilityIdentifier("editor-custom-amount-field")
                     }
 
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("ACCOUNT")
                             .font(DirectionBFont.monoEyebrow)
                             .foregroundStyle(DirectionBColor.inkMuted)
 
                         if !accounts.isEmpty {
-                            Picker(
-                                "Account mode",
-                                selection: binding(\.createNewAccount, default: currentDraft.createNewAccount)
-                            ) {
-                                Text("Saved Account").tag(false)
-                                Text("New Account").tag(true)
+                            HStack(spacing: 2) {
+                                accountModeSegment(
+                                    title: "Saved Account",
+                                    isSelected: !currentDraft.createNewAccount
+                                ) {
+                                    draft?.createNewAccount = false
+                                }
+                                accountModeSegment(
+                                    title: "New Account",
+                                    isSelected: currentDraft.createNewAccount
+                                ) {
+                                    draft?.createNewAccount = true
+                                }
                             }
-                            .pickerStyle(.segmented)
+                            .padding(2)
+                            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
                         }
 
                         if !currentDraft.createNewAccount && !accounts.isEmpty {
@@ -452,10 +540,26 @@ struct UnifiedGroundedEditorSheet: View {
                             .pickerStyle(.menu)
                             .accessibilityIdentifier("editor-saved-account-picker")
                         } else {
+                            HStack(spacing: 2) {
+                                accountKindSegment(
+                                    title: "Card",
+                                    kind: .card,
+                                    current: currentDraft.newAccountKind
+                                )
+                                accountKindSegment(
+                                    title: "Bank Account",
+                                    kind: .account,
+                                    current: currentDraft.newAccountKind
+                                )
+                            }
+                            .padding(2)
+                            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+
                             TextField(
                                 "Account name (e.g. HDFC ••4821)",
                                 text: binding(\.newAccountName, default: currentDraft.newAccountName)
                             )
+                            .focused($focusedInput, equals: .newAccountName)
                             .font(DirectionBFont.body)
                             .padding(10)
                             .background(
@@ -472,6 +576,7 @@ struct UnifiedGroundedEditorSheet: View {
                                     "Bank (optional)",
                                     text: binding(\.newAccountBank, default: currentDraft.newAccountBank)
                                 )
+                                .focused($focusedInput, equals: .newAccountBank)
                                 .font(DirectionBFont.caption)
                                 .padding(10)
                                 .background(
@@ -487,6 +592,7 @@ struct UnifiedGroundedEditorSheet: View {
                                     "Last 4 digits",
                                     text: binding(\.newAccountSuffix, default: currentDraft.newAccountSuffix)
                                 )
+                                .focused($focusedInput, equals: .newAccountSuffix)
                                 .keyboardType(.numberPad)
                                 .font(DirectionBFont.monoSmall)
                                 .padding(10)
@@ -507,9 +613,52 @@ struct UnifiedGroundedEditorSheet: View {
         }
     }
 
+    private func accountModeSegment(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(DirectionBColor.surface)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .directionBSingleLineReadout()
+    }
+
+    private func accountKindSegment(title: String, kind: AccountKind, current: AccountKind) -> some View {
+        let isSelected = current == kind
+        return Button {
+            draft?.newAccountKind = kind
+        } label: {
+            Text(title)
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(DirectionBColor.surface)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .directionBSingleLineReadout()
+        .accessibilityIdentifier("editor-new-account-kind-\(kind.rawValue)")
+    }
+
     private func footerActions(_ currentDraft: GroundedEditorDraft) -> some View {
-        HStack(spacing: 10) {
-            if isEditMode {
+        let isEditReady = currentDraft.canSubmitForEdit(accounts: accounts)
+        let isReviewReady = currentDraft.canSubmitForReview(details: reviewDetails)
+
+        return HStack(spacing: 10) {
+            if case .edit(let transaction, _, _, _) = entryPoint {
                 Button {
                     handleCancel()
                 } label: {
@@ -525,15 +674,22 @@ struct UnifiedGroundedEditorSheet: View {
                 Button {
                     submitEdit(currentDraft)
                 } label: {
-                    Text("Save Corrections")
+                    Text(transaction.reviewState == .needsReview ? "Confirm & Save" : "Save Corrections")
                         .font(DirectionBFont.caption.weight(.semibold))
-                        .foregroundStyle(DirectionBColor.canvas)
+                        .foregroundStyle(isEditReady ? DirectionBColor.canvas : DirectionBColor.inkMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(
-                            DirectionBColor.inkPrimary,
+                            isEditReady ? DirectionBColor.inkPrimary : DirectionBColor.surfaceRecessed,
                             in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
                         )
+                        .overlay {
+                            if !isEditReady {
+                                RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                            }
+                        }
+                        .opacity(saving ? 0.6 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .disabled(saving)
@@ -558,13 +714,20 @@ struct UnifiedGroundedEditorSheet: View {
                 } label: {
                     Text("Save Grounded Entry")
                         .font(DirectionBFont.caption.weight(.semibold))
-                        .foregroundStyle(DirectionBColor.canvas)
+                        .foregroundStyle(isReviewReady ? DirectionBColor.canvas : DirectionBColor.inkMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(
-                            DirectionBColor.inkPrimary,
+                            isReviewReady ? DirectionBColor.inkPrimary : DirectionBColor.surfaceRecessed,
                             in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
                         )
+                        .overlay {
+                            if !isReviewReady {
+                                RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
+                            }
+                        }
+                        .opacity(saving ? 0.6 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .disabled(saving)
@@ -671,43 +834,43 @@ struct UnifiedGroundedEditorSheet: View {
 
         Task { @MainActor in
             defer { saving = false }
+            var resolvedBaseReview = false
             do {
                 let store = SmsProcessingStore.shared(for: container)
                 _ = try await store.resolveReview(command)
+                resolvedBaseReview = true
 
-                if let followUp = submission.manualFollowUp,
-                    let savedTx = try fetchTransaction(sourceAlertID: sourceAlertID),
-                    let accountID = savedTx.accountID
-                {
-                    let followUpCommand = TransactionProjectionEditCommand(
-                        actionID: UUID(),
+                if let followUp = submission.manualFollowUp {
+                    let freshContext = ModelContext(container)
+                    guard
+                        let savedTx = try fetchTransaction(sourceAlertID: sourceAlertID, in: freshContext),
+                        let accountID = savedTx.accountID
+                    else {
+                        throw SmsProcessingStoreError.transactionNotFound
+                    }
+                    let previousRevision = try currentProjectionRevision(
                         transactionID: savedTx.id,
-                        expectedRevision: 0,
-                        amountMinorUnits: followUp.amountMinorUnits,
-                        currencyCode: followUp.currencyCode,
-                        direction: followUp.direction,
-                        merchant: followUp.merchant,
-                        accountID: accountID,
-                        occurredAt: savedTx.occurredAt,
-                        corrections: [
-                            SmsFieldCorrection(
-                                field: "counterparty",
-                                classification: .suppliedManualUngroundedValue,
-                                previousRevisionID: nil,
-                                candidateID: nil,
-                                evidence: nil,
-                                scalarEvidence: nil,
-                                newValue: followUp.merchant
-                            )
-                        ]
+                        in: freshContext
                     )
-                    _ = try? await store.editTransactionProjection(followUpCommand)
+                    let followUpCommand = GroundedEditorCommandBuilder.buildManualFollowUpEditCommand(
+                        followUp: followUp,
+                        transaction: savedTx,
+                        accountID: accountID,
+                        previousRevision: previousRevision
+                    )
+                    _ = try await store.editTransactionProjection(followUpCommand)
                 }
 
                 onFinished()
                 dismiss()
             } catch {
-                errorMessage = "Could not save this grounded entry. Please verify the selected fields and try again."
+                if resolvedBaseReview {
+                    errorMessage =
+                        "The grounded entry was saved, but custom edits could not be applied. Please edit it from the ledger."
+                } else {
+                    errorMessage =
+                        "Could not save this grounded entry. Please verify the selected fields and try again."
+                }
             }
         }
     }
@@ -743,14 +906,13 @@ struct UnifiedGroundedEditorSheet: View {
         guard case .edit(let transaction, _, _, let onSaved) = entryPoint else { return }
 
         do {
-            let resolvedAccountID = try resolveAccountIDForEdit(currentDraft)
-            let transactionID = transaction.id
-            let revisions = try modelContext.fetch(
-                FetchDescriptor<SmsTransactionRevision>(
-                    predicate: #Predicate { $0.transactionID == transactionID }
-                )
-            )
-            let previous = revisions.filter(\.isCurrentProjection).max { $0.revision < $1.revision }
+            try GroundedEditorCommandBuilder.validateEditDraft(currentDraft, accounts: accounts)
+
+            let container = modelContext.container
+            let freshContext = ModelContext(container)
+            let previous = try currentProjectionRevision(transactionID: transaction.id, in: freshContext)
+
+            let (resolvedAccountID, createdAccount) = try resolveAccountIDForEdit(currentDraft)
             let command = try GroundedEditorCommandBuilder.buildEditCommand(
                 draft: currentDraft,
                 transaction: transaction,
@@ -758,7 +920,6 @@ struct UnifiedGroundedEditorSheet: View {
                 previousRevision: previous
             )
             saving = true
-            let container = modelContext.container
             Task { @MainActor in
                 defer { saving = false }
                 do {
@@ -766,6 +927,10 @@ struct UnifiedGroundedEditorSheet: View {
                         .editTransactionProjection(command)
                     onSaved()
                 } catch {
+                    if let createdAccount {
+                        modelContext.delete(createdAccount)
+                        try? modelContext.save()
+                    }
                     errorMessage = "The correction could not be saved. Your previous entry remains unchanged."
                 }
             }
@@ -776,12 +941,12 @@ struct UnifiedGroundedEditorSheet: View {
         }
     }
 
-    private func resolveAccountIDForEdit(_ currentDraft: GroundedEditorDraft) throws -> UUID {
+    private func resolveAccountIDForEdit(_ currentDraft: GroundedEditorDraft) throws -> (UUID, Account?) {
         if !currentDraft.createNewAccount,
             let selectedID = currentDraft.selectedAccountID,
             accounts.contains(where: { $0.id == selectedID })
         {
-            return selectedID
+            return (selectedID, nil)
         }
         let trimmedName = currentDraft.newAccountName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
@@ -800,15 +965,28 @@ struct UnifiedGroundedEditorSheet: View {
         )
         modelContext.insert(newAccount)
         try modelContext.save()
-        return newAccount.id
+        return (newAccount.id, newAccount)
     }
 
-    private func fetchTransaction(sourceAlertID: UUID) throws -> Transaction? {
+    private func fetchTransaction(sourceAlertID: UUID, in context: ModelContext) throws -> Transaction? {
         var descriptor = FetchDescriptor<Transaction>(
-            predicate: #Predicate { $0.sourceAlertID == sourceAlertID }
+            predicate: #Predicate { $0.sourceAlertID == sourceAlertID },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
         descriptor.fetchLimit = 1
-        return try modelContext.fetch(descriptor).first
+        return try context.fetch(descriptor).first
+    }
+
+    private func currentProjectionRevision(
+        transactionID: UUID,
+        in context: ModelContext
+    ) throws -> SmsTransactionRevision? {
+        let revisions = try context.fetch(
+            FetchDescriptor<SmsTransactionRevision>(
+                predicate: #Predicate { $0.transactionID == transactionID }
+            )
+        )
+        return revisions.filter(\.isCurrentProjection).max { $0.revision < $1.revision }
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<GroundedEditorDraft, Value>, default fallback: Value)
@@ -834,16 +1012,15 @@ struct UnifiedGroundedEditorSheet: View {
     }
 
     private func chipColors(for owner: GroundedEditorField?) -> (foreground: Color, background: Color, border: Color) {
-        let lightText = Color(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0)
         switch owner {
         case .merchant:
             return (DirectionBColor.canvas, DirectionBColor.inkPrimary, DirectionBColor.inkPrimary)
         case .amount:
-            return (lightText, DirectionBColor.vermilion, DirectionBColor.vermilion)
+            return (DirectionBColor.inkPrimary, DirectionBColor.vermilionSoft, DirectionBColor.vermilion)
         case .direction:
-            return (lightText, DirectionBColor.amber, DirectionBColor.amber)
+            return (DirectionBColor.inkPrimary, DirectionBColor.amberSoft, DirectionBColor.amber)
         case .account:
-            return (lightText, DirectionBColor.green, DirectionBColor.green)
+            return (DirectionBColor.inkPrimary, DirectionBColor.greenSoft, DirectionBColor.green)
         case nil:
             return (DirectionBColor.inkPrimary, DirectionBColor.canvas, DirectionBColor.rule)
         }

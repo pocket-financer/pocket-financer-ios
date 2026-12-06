@@ -35,10 +35,6 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("Settings")
-                        .font(DirectionBFont.screenTitle)
-                        .foregroundStyle(DirectionBColor.inkPrimary)
-
                     currencyAndAppearanceSection
                     shortcutsIngestionSection
                     onDeviceAISection
@@ -51,7 +47,8 @@ struct SettingsView: View {
                 .padding(.bottom, 28)
             }
             .directionBCanvas()
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.large)
             .onAppear {
                 selectedPrimaryCurrency = primaryCurrencyState.currentCode
             }
@@ -197,6 +194,7 @@ struct SettingsView: View {
                                     .foregroundStyle(
                                         isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted
                                     )
+                                    .directionBSingleLineReadout()
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
                                     .background {

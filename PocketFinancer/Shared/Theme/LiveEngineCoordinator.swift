@@ -23,7 +23,7 @@ nonisolated enum LiveEngineStage: Int, CaseIterable, Equatable, Sendable {
     var description: String {
         switch self {
         case .prefilter:
-            "Sender & structural signal check"
+            "Structural & signal body check"
         case .localContext:
             "Apple Foundation Models session"
         case .groundedSelection:
@@ -140,6 +140,9 @@ final class LiveEngineCoordinator {
     var isActive: Bool { activeAlert != nil }
 
     func beginSession() -> UUID {
+        activeTask?.cancel()
+        activeTask = nil
+        activeAlert = nil
         let token = UUID()
         activeSessionToken = token
         isStopping = false

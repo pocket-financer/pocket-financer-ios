@@ -19,10 +19,25 @@ struct AlertProcessingDetailView: View {
     @Query(sort: \SmsPersistenceDecision.createdAt, order: .reverse) private var allPersistenceDecisions:
         [SmsPersistenceDecision]
 
+    private enum PresentedSheet: Identifiable {
+        case review(SmsReviewCase)
+        case receipt(Transaction)
+
+        var id: String {
+            switch self {
+            case .review(let reviewCase):
+                "review-\(reviewCase.id.uuidString)"
+            case .receipt(let transaction):
+                "receipt-\(transaction.id.uuidString)"
+            }
+        }
+    }
+
     @State private var fetchedTransaction: Transaction?
     @State private var modelDiagnostic: ModelDiagnostic?
     @State private var retrying = false
     @State private var resultMessage: String?
+    @State private var presentedSheet: PresentedSheet?
 
     private var acceptedTransaction: Transaction? {
         transaction ?? fetchedTransaction
@@ -62,21 +77,42 @@ struct AlertProcessingDetailView: View {
     }
 
     var body: some View {
-        List {
-            outcomeSection
-            reviewSection
-            decisionTraceSection
-            databaseSection
-            sourceEvidenceSection
-            technicalAuditSection
-            retrySection
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                outcomeSection
+                reviewSection
+                decisionTraceSection
+                databaseSection
+                sourceEvidenceSection
+                technicalAuditSection
+                retrySection
+            }
+            .padding(16)
         }
+        .directionBCanvas()
         .navigationTitle("What Happened")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("processing-trace")
         .task {
             loadLinkedTransaction()
             await loadModelDiagnostic()
+        }
+        .sheet(item: $presentedSheet) { sheet in
+            switch sheet {
+            case .review(let reviewCase):
+                UnifiedGroundedEditorSheet(
+                    entryPoint: .review(
+                        reviewCase: reviewCase,
+                        sourceAlert: alert,
+                        onFinished: {
+                            presentedSheet = nil
+                            dismiss()
+                        }
+                    )
+                )
+            case .receipt(let transaction):
+                VerifiedLedgerReceiptSheet(transaction: transaction)
+            }
         }
         .alert(
             "Pocket Financer",
@@ -92,39 +128,55 @@ struct AlertProcessingDetailView: View {
     }
 
     private var outcomeSection: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionEyebrow("OUTCOME")
+
             VStack(alignment: .leading, spacing: 12) {
                 Label(outcomeTitle, systemImage: outcomeIcon)
-                    .font(.title3.weight(.semibold))
+                    .font(DirectionBFont.cardTitle)
                     .foregroundStyle(outcomeColor)
 
                 Text(outcomeDetail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.body)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let retentionState = operation?.retentionState ?? alert.rejectionCode {
-                    LabeledContent("Retention state", value: retentionState)
-                        .font(.caption)
+                    DirectionBHairlineRule()
+                    auditRow("Retention state", retentionState, monospaced: true)
                 }
 
                 if let transaction = acceptedTransaction {
-                    HStack(alignment: .firstTextBaseline) {
+                    DirectionBHairlineRule()
+
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(
                             CurrencyFormatter.string(
                                 minorUnits: transaction.amountMinorUnits,
                                 currencyCode: transaction.currencyCode
                             )
                         )
-                        .font(.title2.bold().monospacedDigit())
-                        Spacer()
+                        .font(DirectionBFont.tabularMono(.title2, weight: .semibold))
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .directionBSingleLineReadout()
+
+                        Spacer(minLength: 8)
+
                         Text(transaction.direction.rawValue.capitalized)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(transaction.direction == .debit ? .orange : .green)
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(
+                                transaction.direction == .debit
+                                    ? DirectionBColor.vermilion
+                                    : DirectionBColor.green
+                            )
+                            .directionBSingleLineReadout()
                     }
-                    LabeledContent("Account", value: transaction.accountLabel ?? "No account")
+
+                    auditRow("Account", transaction.accountLabel ?? "No account")
                 }
             }
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
             .accessibilityIdentifier("review-outcome")
         }
     }
@@ -132,37 +184,67 @@ struct AlertProcessingDetailView: View {
     @ViewBuilder
     private var reviewSection: some View {
         if showReviewLink, let reviewCase, reviewCase.state == .open || reviewCase.state == .draft {
-            Section("Action needed") {
-                NavigationLink {
-                    UnifiedGroundedEditorSheet(
-                        entryPoint: .review(
-                            reviewCase: reviewCase,
-                            sourceAlert: alert,
-                            onFinished: { dismiss() }
-                        )
-                    )
+            VStack(alignment: .leading, spacing: 8) {
+                sectionEyebrow("ACTION NEEDED")
+
+                Button {
+                    presentedSheet = .review(reviewCase)
                 } label: {
-                    Label("Review, correct, retry, or reject", systemImage: "checklist")
-                        .font(.headline)
+                    HStack(spacing: 10) {
+                        Image(systemName: "checklist")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.vermilion)
+
+                        Text("Review, correct, or reject")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.vermilion)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
                 .accessibilityIdentifier("open-review-correction")
             }
         }
+
         if let transaction = acceptedTransaction, transaction.reviewState == .needsReview {
-            Section {
-                NavigationLink {
-                    VerifiedLedgerReceiptSheet(transaction: transaction)
+            VStack(alignment: .leading, spacing: 8) {
+                sectionEyebrow("REVIEW REQUIRED")
+
+                Button {
+                    presentedSheet = .receipt(transaction)
                 } label: {
-                    Label("Review and confirm saved transaction", systemImage: "checkmark.circle")
-                        .font(.headline)
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.amber)
+
+                        Text("Review and confirm saved transaction")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DirectionBColor.vermilion)
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
                 .accessibilityIdentifier("open-transaction-review")
-            } header: {
-                Text("Review required")
-            } footer: {
-                Text(
-                    "Confirm the saved transaction values and linked account."
-                )
+
+                Text("Confirm the saved transaction values and linked account.")
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(.horizontal, 4)
             }
         }
     }
@@ -170,180 +252,268 @@ struct AlertProcessingDetailView: View {
     @ViewBuilder
     private var decisionTraceSection: some View {
         if let operation {
-            Section {
-                LabeledContent("Pipeline contract", value: operation.contractReleaseID)
-                LabeledContent("Operation state", value: operation.stateRawValue)
-                if let persistenceDecision {
-                    LabeledContent("Gate result", value: persistenceDecision.resultRawValue)
-                    LabeledContent("Primary reason", value: persistenceDecision.primaryReason)
+            VStack(alignment: .leading, spacing: 8) {
+                sectionEyebrow("DECISION TRACE")
+
+                VStack(alignment: .leading, spacing: 10) {
+                    auditRow("Pipeline contract", operation.contractReleaseID, monospaced: true)
+                    DirectionBHairlineRule()
+                    auditRow("Operation state", operation.stateRawValue, monospaced: true)
+
+                    if let persistenceDecision {
+                        DirectionBHairlineRule()
+                        auditRow("Gate result", persistenceDecision.resultRawValue, monospaced: true)
+                        DirectionBHairlineRule()
+                        auditRow("Primary reason", persistenceDecision.primaryReason, monospaced: true)
+                    }
+
+                    if !traceEvents.isEmpty {
+                        DirectionBHairlineRule()
+                        DecisionTraceTimeline(events: traceEvents)
+                    }
                 }
-                if !traceEvents.isEmpty {
-                    DecisionTraceTimeline(events: traceEvents)
-                }
-            } header: {
-                Text("Decision Trace")
-            } footer: {
-                Text(
-                    "Stored prefilter, extraction, grounding, duplicate-window, and settlement stages."
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
+
+                Text("Stored prefilter, extraction, grounding, duplicate-window, and settlement stages.")
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .padding(.horizontal, 4)
             }
         }
     }
 
     private var databaseSection: some View {
-        Section {
-            if let transaction = acceptedTransaction {
-                DisclosureGroup("Transaction row") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TraceValue("id", transaction.id.uuidString.lowercased())
-                        TraceValue("amountMinorUnits", "\(transaction.amountMinorUnits)")
-                        TraceValue("currencyCode", transaction.currencyCode)
-                        TraceValue("direction", transaction.directionRawValue)
-                        TraceValue("merchant", transaction.merchant)
-                        TraceValue("occurredAt", databaseDate(transaction.occurredAt))
-                        TraceValue("accountID", uuid(transaction.accountID))
-                        TraceValue("accountLabel", transaction.accountLabel ?? "nil")
-                        TraceValue("parserName", transaction.parserName)
-                        TraceValue("reviewStateRawValue", transaction.reviewStateRawValue)
-                        TraceValue("sourceAlertID", transaction.sourceAlertID.uuidString.lowercased())
-                        TraceValue("amountEvidenceText", transaction.amountEvidenceText)
-                    }
-                    .padding(.vertical, 8)
-                }
-                .accessibilityIdentifier("database-transaction-record")
-            } else {
-                Label("No Transaction row was written", systemImage: "nosign")
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            sectionEyebrow("EXACT CURRENT DATABASE VALUES")
 
-            if let account = acceptedAccount {
-                DisclosureGroup("Account row") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TraceValue("id", account.id.uuidString.lowercased())
-                        TraceValue("name", account.name)
-                        TraceValue("bank", account.bank)
-                        TraceValue("kindRawValue", account.kindRawValue)
-                        TraceValue("suffix", account.suffix ?? "nil")
+            VStack(alignment: .leading, spacing: 12) {
+                if let transaction = acceptedTransaction {
+                    DisclosureGroup("Transaction row") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TraceValue("id", transaction.id.uuidString.lowercased())
+                            TraceValue("amountMinorUnits", "\(transaction.amountMinorUnits)")
+                            TraceValue("currencyCode", transaction.currencyCode)
+                            TraceValue("direction", transaction.directionRawValue)
+                            TraceValue("merchant", transaction.merchant)
+                            TraceValue("occurredAt", databaseDate(transaction.occurredAt))
+                            TraceValue("accountID", uuid(transaction.accountID))
+                            TraceValue("accountLabel", transaction.accountLabel ?? "nil")
+                            TraceValue("parserName", transaction.parserName)
+                            TraceValue("reviewStateRawValue", transaction.reviewStateRawValue)
+                            TraceValue("sourceAlertID", transaction.sourceAlertID.uuidString.lowercased())
+                            TraceValue("amountEvidenceText", transaction.amountEvidenceText)
+                        }
+                        .padding(.top, 8)
                     }
-                    .padding(.vertical, 8)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .tint(DirectionBColor.inkPrimary)
+                    .accessibilityIdentifier("database-transaction-record")
+                } else {
+                    Label("No Transaction row was written", systemImage: "nosign")
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                 }
-                .accessibilityIdentifier("database-account-record")
+
+                if let account = acceptedAccount {
+                    DirectionBHairlineRule()
+                    DisclosureGroup("Account row") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TraceValue("id", account.id.uuidString.lowercased())
+                            TraceValue("name", account.name)
+                            TraceValue("bank", account.bank)
+                            TraceValue("kindRawValue", account.kindRawValue)
+                            TraceValue("suffix", account.suffix ?? "nil")
+                        }
+                        .padding(.top, 8)
+                    }
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .tint(DirectionBColor.inkPrimary)
+                    .accessibilityIdentifier("database-account-record")
+                }
             }
-        } header: {
-            Text("Exact current database values")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
         }
     }
 
     private var sourceEvidenceSection: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionEyebrow("SOURCE EVIDENCE")
+
             DisclosureGroup("Exact source SMS and metadata") {
-                if alert.rawBody.isEmpty {
-                    Label(
-                        "Body erased into privacy-safe tombstone",
-                        systemImage: "eraser.fill"
-                    )
-                    .foregroundStyle(.secondary)
-                } else {
-                    LabeledContent("Source app", value: alert.sourceApplication ?? "Not supplied")
-                    LabeledContent(
-                        "Sender",
-                        value: alert.sender.isEmpty ? "Not supplied" : alert.sender
-                    )
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Exact SMS body")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(alert.rawBody)
-                            .font(.callout.monospaced())
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("source-message-body")
+                VStack(alignment: .leading, spacing: 10) {
+                    if alert.rawBody.isEmpty {
+                        Label(
+                            "Body erased into privacy-safe tombstone",
+                            systemImage: "eraser.fill"
+                        )
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                    } else {
+                        auditRow("Source app", alert.sourceApplication ?? "Not supplied")
+                        DirectionBHairlineRule()
+                        auditRow(
+                            "Sender",
+                            alert.sender.isEmpty ? "Not supplied" : alert.sender,
+                            monospaced: !alert.sender.isEmpty
+                        )
+                        DirectionBHairlineRule()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Exact SMS body")
+                                .font(DirectionBFont.monoEyebrow)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                            Text(alert.rawBody)
+                                .font(DirectionBFont.monoToken)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("source-message-body")
+                        }
                     }
                 }
+                .padding(.top, 8)
             }
-        } header: {
-            Text("Source evidence")
-        } footer: {
+            .font(DirectionBFont.bodyMedium)
+            .foregroundStyle(DirectionBColor.inkPrimary)
+            .tint(DirectionBColor.inkPrimary)
+            .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
+
             Text("Local input used for deterministic prefiltering, model extraction, and validation.")
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .padding(.horizontal, 4)
         }
     }
 
     private var technicalAuditSection: some View {
-        Section("Technical audit") {
-            DisclosureGroup("Current model runtime") {
-                VStack(alignment: .leading, spacing: 8) {
-                    TraceValue("Pipeline", SmsContractAssets.releaseID)
-                    TraceValue("System model API", "SystemLanguageModel.default")
-                    if let diagnostic = modelDiagnostic {
-                        TraceValue("Availability", diagnostic.title)
-                        TraceValue(
-                            "Checked model locale",
-                            "\(diagnostic.localeIdentifier) (supported: \(diagnostic.localeWasSupported))"
-                        )
-                    } else {
-                        TraceValue(
-                            "Checked model locale",
-                            ModelDiagnostics.modelProcessingLocaleIdentifier
-                        )
-                    }
-                }
-                .padding(.vertical, 8)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            sectionEyebrow("TECHNICAL AUDIT")
 
-            DisclosureGroup("Extractor attempt") {
-                VStack(alignment: .leading, spacing: 10) {
-                    TraceValue("Generation mode", "Direct guided flat schema")
-                    TraceValue("Decoding", "Greedy")
-                    TraceValue(
-                        "Pinned instructions",
-                        (try? FoundationSmsExtractor.instructions()) ?? "Unavailable"
-                    )
-                    if let selectorAttempt {
-                        TraceValue("Completion", selectorAttempt.completionRawValue)
-                        TraceValue(
-                            "Validation result",
-                            selectorAttempt.safeErrorCode ?? "Validated"
-                        )
-                        TraceValue("Stored request", selectorAttempt.requestJSON)
-                        if let rawOutput = selectorAttempt.rawOutput {
-                            TraceValue("Stored response", rawOutput)
+            VStack(alignment: .leading, spacing: 12) {
+                DisclosureGroup("Current model runtime") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TraceValue("Pipeline", SmsContractAssets.releaseID)
+                        TraceValue("System model API", "SystemLanguageModel.default")
+                        if let diagnostic = modelDiagnostic {
+                            TraceValue("Availability", diagnostic.title)
+                            TraceValue(
+                                "Checked model locale",
+                                "\(diagnostic.localeIdentifier) (supported: \(diagnostic.localeWasSupported))"
+                            )
+                        } else {
+                            TraceValue(
+                                "Checked model locale",
+                                ModelDiagnostics.modelProcessingLocaleIdentifier
+                            )
                         }
-                    } else {
-                        Text("No model attempt was recorded for this alert.")
-                            .foregroundStyle(.secondary)
                     }
+                    .padding(.top, 8)
                 }
-                .padding(.vertical, 8)
-            }
+                .font(DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .tint(DirectionBColor.inkPrimary)
 
-            DisclosureGroup("What Apple does not expose") {
-                VStack(alignment: .leading, spacing: 10) {
+                DirectionBHairlineRule()
+
+                DisclosureGroup("Extractor attempt") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TraceValue("Generation mode", "Direct guided flat schema")
+                        TraceValue("Decoding", "Greedy")
+                        TraceValue(
+                            "Pinned instructions",
+                            (try? FoundationSmsExtractor.instructions()) ?? "Unavailable"
+                        )
+                        if let selectorAttempt {
+                            TraceValue("Completion", selectorAttempt.completionRawValue)
+                            TraceValue(
+                                "Validation result",
+                                selectorAttempt.safeErrorCode ?? "Validated"
+                            )
+                            TraceValue("Stored request", selectorAttempt.requestJSON)
+                            if let rawOutput = selectorAttempt.rawOutput {
+                                TraceValue("Stored response", rawOutput)
+                            }
+                        } else {
+                            Text("No model attempt was recorded for this alert.")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .font(DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .tint(DirectionBColor.inkPrimary)
+
+                DirectionBHairlineRule()
+
+                DisclosureGroup("What Apple does not expose") {
                     Text(
                         "Token counts, probabilities, KV-cache state, and hidden chain-of-thought "
                             + "are not exposed by the public iOS 26 Foundation Models API."
                     )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
                 }
-                .padding(.vertical, 8)
+                .font(DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .tint(DirectionBColor.inkPrimary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .directionBCard(padding: 14, cornerRadius: DirectionBRadius.card)
         }
     }
 
     @ViewBuilder
     private var retrySection: some View {
         if canRetry {
-            Section {
-                Button {
-                    Task { await retry() }
-                } label: {
-                    Label(
-                        retrying ? "Retrying locally…" : "Retry Local Processing",
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-                .disabled(retrying)
-                .accessibilityIdentifier("retry-alert-processing")
+            Button {
+                Task { await retry() }
+            } label: {
+                Label(
+                    retrying ? "Retrying locally…" : "Retry Local Processing",
+                    systemImage: "arrow.clockwise"
+                )
+                .font(DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.canvas)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(
+                    DirectionBColor.inkPrimary,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                )
             }
+            .buttonStyle(.plain)
+            .disabled(retrying)
+            .opacity(retrying ? 0.6 : 1.0)
+            .accessibilityIdentifier("retry-alert-processing")
+        }
+    }
+
+    private func sectionEyebrow(_ title: String) -> some View {
+        Text(title)
+            .font(DirectionBFont.monoEyebrow)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .padding(.horizontal, 4)
+    }
+
+    private func auditRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+
+            Spacer(minLength: 8)
+
+            Text(value)
+                .font(monospaced ? DirectionBFont.monoSmall : DirectionBFont.bodyMedium)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .multilineTextAlignment(.trailing)
         }
     }
 
@@ -405,17 +575,17 @@ struct AlertProcessingDetailView: View {
     }
 
     private var outcomeColor: Color {
-        if acceptedTransaction?.reviewState == .confirmed { return .green }
-        if acceptedTransaction != nil || alert.status == .needsReview { return .orange }
+        if acceptedTransaction?.reviewState == .confirmed { return DirectionBColor.green }
+        if acceptedTransaction != nil { return DirectionBColor.amber }
         switch alert.status {
         case .pending, .processing:
-            return .blue
+            return DirectionBColor.amber
         case .imported:
-            return .green
+            return DirectionBColor.green
         case .rejected, .duplicate:
-            return .secondary
+            return DirectionBColor.inkMuted
         case .needsReview:
-            return .orange
+            return DirectionBColor.vermilion
         }
     }
 
@@ -467,10 +637,11 @@ private struct TraceValue: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
             Text(value)
-                .font(.caption.monospaced())
+                .font(DirectionBFont.monoToken)
+                .foregroundStyle(DirectionBColor.inkPrimary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

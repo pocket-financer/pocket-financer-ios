@@ -185,7 +185,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
     }
 
     var directionSpan: UnicodeScalarSpan? {
-        guard let directionTokenIndex, let direction else { return nil }
+        guard let directionTokenIndex, tokens.indices.contains(directionTokenIndex), let direction else { return nil }
         let tokenSpan = tokens[directionTokenIndex].span
         guard SmsExtractorNormalizer.isDirectionGrounded(direction.rawValue, in: tokenSpan.text) else {
             return nil
@@ -237,7 +237,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
         return nil
     }
 
-    func fieldDisplayValue(for field: GroundedEditorField) -> String {
+    func fieldDisplayValue(for field: GroundedEditorField, accounts: [Account] = []) -> String {
         switch field {
         case .merchant:
             let value = resolvedMerchant
@@ -258,11 +258,21 @@ struct GroundedEditorDraft: Equatable, Sendable {
             case nil:
                 return field.emptyPlaceholder
             }
-            if let directionTokenIndex {
+            if let directionTokenIndex, tokens.indices.contains(directionTokenIndex) {
                 return "\(dirLabel) · “\(tokens[directionTokenIndex].text)”"
             }
             return dirLabel
         case .account:
+            if !createNewAccount,
+                let selectedAccountID,
+                let matched = accounts.first(where: { $0.id == selectedAccountID })
+            {
+                return TransactionAccountFilter.displayLabel(for: matched)
+            }
+            let trimmedNewAccountName = newAccountName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if createNewAccount && !trimmedNewAccountName.isEmpty {
+                return trimmedNewAccountName
+            }
             let joined = joinedTokens(accountTokenIndices)
             if let accountReference {
                 let isVPA = accountReference.contains("@")
@@ -273,7 +283,7 @@ struct GroundedEditorDraft: Equatable, Sendable {
             if !joined.isEmpty {
                 return joined
             }
-            return createNewAccount && !newAccountName.isEmpty ? newAccountName : field.emptyPlaceholder
+            return field.emptyPlaceholder
         }
     }
 
@@ -305,7 +315,8 @@ struct GroundedEditorDraft: Equatable, Sendable {
                 clearOtherOwners(for: index, keeping: .amount)
                 Self.toggleIndex(index, in: &amountTokenIndices)
             }
-            if let detectedCurrency = Self.detectCurrencyCode(in: amountTokenIndices.map { tokens[$0].text }) {
+            let amountTexts = amountTokenIndices.compactMap { tokens.indices.contains($0) ? tokens[$0].text : nil }
+            if let detectedCurrency = Self.detectCurrencyCode(in: amountTexts) {
                 currencyCode = detectedCurrency
             }
             if let minorUnits = parseSelectedAmountMinorUnits() {
@@ -338,6 +349,15 @@ struct GroundedEditorDraft: Equatable, Sendable {
     mutating func setDirection(_ newDirection: TransactionDirection) {
         direction = newDirection
         lastAssignmentError = nil
+    }
+
+    func canSubmitForReview(details: SmsReviewDetails?) -> Bool {
+        guard let details else { return false }
+        return (try? GroundedEditorCommandBuilder.buildReviewSubmission(draft: self, details: details)) != nil
+    }
+
+    func canSubmitForEdit(accounts: [Account]) -> Bool {
+        (try? GroundedEditorCommandBuilder.validateEditDraft(self, accounts: accounts)) != nil
     }
 
     private static func toggleIndex(_ index: Int, in list: inout [Int]) {
@@ -374,7 +394,12 @@ struct GroundedEditorDraft: Equatable, Sendable {
     private func contiguousSpan(for indices: [Int]) -> UnicodeScalarSpan? {
         guard !indices.isEmpty else { return nil }
         let sorted = indices.sorted()
-        guard let first = sorted.first, let last = sorted.last else { return nil }
+        guard
+            let first = sorted.first,
+            let last = sorted.last,
+            tokens.indices.contains(first),
+            tokens.indices.contains(last)
+        else { return nil }
         let startScalar = tokens[first].span.startScalar
         let endScalar = tokens[last].span.endScalar
         let scalars = sourceText.unicodeScalars
@@ -746,6 +771,24 @@ nonisolated struct GroundedManualFollowUp: Equatable, Sendable {
     let amountMinorUnits: Int64
     let direction: TransactionDirection
     let currencyCode: String
+    let changedMerchant: Bool
+    let changedAmount: Bool
+
+    init(
+        merchant: String,
+        amountMinorUnits: Int64,
+        direction: TransactionDirection,
+        currencyCode: String,
+        changedMerchant: Bool = true,
+        changedAmount: Bool = false
+    ) {
+        self.merchant = merchant
+        self.amountMinorUnits = amountMinorUnits
+        self.direction = direction
+        self.currencyCode = currencyCode
+        self.changedMerchant = changedMerchant
+        self.changedAmount = changedAmount
+    }
 }
 
 nonisolated struct GroundedReviewSubmission: Equatable, Sendable {
@@ -913,20 +956,21 @@ enum GroundedEditorCommandBuilder {
             }
         }
 
-        let desiredMerchant = draft.resolvedMerchant
+        let desiredMerchant = draft.resolvedMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baselineMerchant = groundedMerchantValue ?? "Unspecified counterparty"
         let needsMerchantFollowUp =
             !desiredMerchant.isEmpty
-            && desiredMerchant != (groundedMerchantValue ?? "Unspecified counterparty")
+            && desiredMerchant != baselineMerchant
         let needsAmountFollowUp = targetAmount != groundedAmountMinor
         let manualFollowUp: GroundedManualFollowUp? =
             (needsMerchantFollowUp || needsAmountFollowUp)
             ? GroundedManualFollowUp(
-                merchant: desiredMerchant.isEmpty
-                    ? (groundedMerchantValue ?? "Unspecified counterparty")
-                    : desiredMerchant,
+                merchant: desiredMerchant.isEmpty ? baselineMerchant : desiredMerchant,
                 amountMinorUnits: targetAmount,
                 direction: direction,
-                currencyCode: draft.currencyCode
+                currencyCode: draft.currencyCode,
+                changedMerchant: needsMerchantFollowUp,
+                changedAmount: needsAmountFollowUp
             )
             : nil
 
@@ -934,6 +978,83 @@ enum GroundedEditorCommandBuilder {
             kind: .correct,
             corrections: corrections,
             manualFollowUp: manualFollowUp
+        )
+    }
+
+    static func validateEditDraft(_ draft: GroundedEditorDraft, accounts: [Account]) throws {
+        guard let minorUnits = draft.resolvedAmountMinorUnits, minorUnits > 0 else {
+            throw GroundedEditorSubmissionError.missingAmount
+        }
+        guard draft.direction != nil else {
+            throw GroundedEditorSubmissionError.missingDirection
+        }
+        let trimmedMerchant = draft.resolvedMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedMerchant.isEmpty else {
+            throw GroundedEditorSubmissionError.missingMerchant
+        }
+        if !draft.createNewAccount,
+            let selectedID = draft.selectedAccountID,
+            accounts.contains(where: { $0.id == selectedID })
+        {
+            return
+        }
+        let trimmedName = draft.newAccountName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw GroundedEditorSubmissionError.missingAccount
+        }
+        let trimmedSuffix = draft.newAccountSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSuffix.isEmpty {
+            let valid = (3...8).contains(trimmedSuffix.count) && trimmedSuffix.allSatisfy { $0.isASCII && $0.isNumber }
+            guard valid else { throw GroundedEditorSubmissionError.invalidNewAccountSuffix }
+        }
+    }
+
+    static func buildManualFollowUpEditCommand(
+        followUp: GroundedManualFollowUp,
+        transaction: Transaction,
+        accountID: UUID,
+        previousRevision: SmsTransactionRevision?,
+        actionID: UUID = UUID()
+    ) -> TransactionProjectionEditCommand {
+        let previousRevisionID = previousRevision?.id
+        var corrections: [SmsFieldCorrection] = []
+        if followUp.changedMerchant {
+            corrections.append(
+                SmsFieldCorrection(
+                    field: "counterparty",
+                    classification: .suppliedManualUngroundedValue,
+                    previousRevisionID: previousRevisionID,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: nil,
+                    newValue: followUp.merchant
+                )
+            )
+        }
+        if followUp.changedAmount {
+            corrections.append(
+                SmsFieldCorrection(
+                    field: "amount_minor_units",
+                    classification: .suppliedManualUngroundedValue,
+                    previousRevisionID: previousRevisionID,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: nil,
+                    newValue: String(followUp.amountMinorUnits)
+                )
+            )
+        }
+        return TransactionProjectionEditCommand(
+            actionID: actionID,
+            transactionID: transaction.id,
+            expectedRevision: previousRevision?.revision ?? -1,
+            amountMinorUnits: followUp.amountMinorUnits,
+            currencyCode: followUp.currencyCode,
+            direction: followUp.direction,
+            merchant: followUp.merchant,
+            accountID: accountID,
+            occurredAt: transaction.occurredAt,
+            corrections: corrections
         )
     }
 
@@ -975,6 +1096,19 @@ enum GroundedEditorCommandBuilder {
             )
         }
 
+        if transaction.currencyCode.uppercased() != draft.currencyCode.uppercased() {
+            corrections.append(
+                SmsFieldCorrection(
+                    field: "currency",
+                    classification: .suppliedManualUngroundedValue,
+                    previousRevisionID: previousRevisionID,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: nil,
+                    newValue: draft.currencyCode.uppercased()
+                )
+            )
+        }
         if transaction.amountMinorUnits != minorUnits {
             let span = draft.amountSpan
             corrections.append(

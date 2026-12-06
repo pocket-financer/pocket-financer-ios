@@ -30,12 +30,11 @@ struct LiveEngineInspectorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            DirectionBHairlineRule()
-
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    statusHeaderRow
+
                     if let active = liveEngine.activeAlert {
                         sourceAlertCard(active)
                         pipelineCard(activeStage: active.stage)
@@ -47,15 +46,28 @@ struct LiveEngineInspectorSheet: View {
                 }
                 .padding(16)
             }
+            .directionBCanvas()
+            .navigationTitle("Live Engine")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) {
+                        liveEngine.dismissInspector()
+                        dismiss()
+                    }
+                    .accessibilityLabel("Close Live Engine Inspector")
+                    .accessibilityIdentifier("live-engine-close-button")
+                }
+            }
         }
-        .directionBCanvas()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sensitiveSceneCover()
         .accessibilityIdentifier("live-engine-inspector-sheet")
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 10) {
+    private var statusHeaderRow: some View {
+        HStack(spacing: 8) {
             if liveEngine.isActive {
                 PulsingVermilionDot(size: 8)
             } else {
@@ -65,40 +77,11 @@ struct LiveEngineInspectorSheet: View {
                     .accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Live Engine Inspector")
-                    .font(DirectionBFont.cardTitle)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                Text("SINGLE CANONICAL SHEET · IOS")
-                    .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-            }
-
-            Spacer(minLength: 8)
-
-            Button {
-                liveEngine.dismissInspector()
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        DirectionBColor.surface,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Live Engine Inspector")
-            .accessibilityIdentifier("live-engine-close-button")
+            Text("ON-DEVICE ENGINE · APPLE FOUNDATION MODELS")
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 2)
     }
 
     private func sourceAlertCard(_ active: LiveEngineActiveAlert) -> some View {

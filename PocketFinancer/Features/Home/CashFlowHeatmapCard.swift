@@ -21,69 +21,112 @@ struct CashFlowHeatmapCard: View {
             legendFooter
         }
         .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
+        .sensoryFeedback(.selection, trigger: selectedDay)
         .accessibilityIdentifier("monthly-summary")
     }
 
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(readout.contextLabel)
-                        .font(DirectionBFont.monoEyebrow)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .lineLimit(1)
+        let inflowText = CashFlowFormatters.compactAmount(
+            minorUnits: readout.inflowMinorUnits,
+            currencyCode: model.activeCurrencyCode
+        )
+        let outflowText = CashFlowFormatters.compactAmount(
+            minorUnits: readout.outflowMinorUnits,
+            currencyCode: model.activeCurrencyCode
+        )
 
-                    if selectedDay != nil {
-                        Button("Reset") {
-                            selectedDay = nil
-                        }
-                        .font(DirectionBFont.monoEyebrow)
-                        .foregroundStyle(DirectionBColor.vermilion)
-                        .underline()
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("heatmap-reset-day-button")
+        return VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    headerContextStrip(fixedWidth: true)
+                    Spacer(minLength: 4)
+                    headerTrailingControls
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    headerContextStrip(fixedWidth: false)
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        headerTrailingControls
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if model.showsCurrencySelector {
-                    currencyMenuPill
-                }
-
-                modeSegmentedControl
             }
 
             Text(readout.primaryAmountText)
-                .font(DirectionBFont.tabularMono(.title, weight: .semibold))
+                .font(DirectionBFont.heroFigure)
                 .foregroundStyle(readout.isPrimaryPositiveGreen ? DirectionBColor.green : DirectionBColor.inkPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
                 .padding(.top, 2)
                 .accessibilityIdentifier("heatmap-hero-amount")
 
-            HStack(spacing: 12) {
-                let inflowText = CashFlowFormatters.compactAmount(
-                    minorUnits: readout.inflowMinorUnits,
-                    currencyCode: model.activeCurrencyCode
-                )
-                let outflowText = CashFlowFormatters.compactAmount(
-                    minorUnits: readout.outflowMinorUnits,
-                    currencyCode: model.activeCurrencyCode
-                )
-                Text(readout.modeLabel)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .directionBSingleLineReadout()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    breakdownModeText
+                    breakdownInflowText(inflowText)
+                    breakdownOutflowText(outflowText)
+                }
 
-                Text("↑ \(inflowText)")
-                    .foregroundStyle(DirectionBColor.green)
-                    .directionBSingleLineReadout()
-
-                Text("↓ \(outflowText)")
-                    .foregroundStyle(DirectionBColor.vermilion)
-                    .directionBSingleLineReadout()
+                VStack(alignment: .leading, spacing: 4) {
+                    breakdownModeText
+                    HStack(spacing: 12) {
+                        breakdownInflowText(inflowText)
+                        breakdownOutflowText(outflowText)
+                    }
+                }
             }
             .font(DirectionBFont.monoSmall)
         }
+    }
+
+    private func headerContextStrip(fixedWidth: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(readout.contextLabel)
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .lineLimit(1)
+                .fixedSize(horizontal: fixedWidth, vertical: false)
+
+            if selectedDay != nil {
+                Button("Reset") {
+                    selectedDay = nil
+                }
+                .font(DirectionBFont.monoEyebrow)
+                .foregroundStyle(DirectionBColor.vermilion)
+                .underline()
+                .buttonStyle(.plain)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("heatmap-reset-day-button")
+            }
+        }
+    }
+
+    private var headerTrailingControls: some View {
+        HStack(spacing: 8) {
+            if model.showsCurrencySelector {
+                currencyMenuPill
+            }
+
+            modeSegmentedControl
+        }
+    }
+
+    private var breakdownModeText: some View {
+        Text(readout.modeLabel)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .directionBSingleLineReadout()
+    }
+
+    private func breakdownInflowText(_ text: String) -> some View {
+        Text("↑ \(text)")
+            .foregroundStyle(DirectionBColor.green)
+            .directionBSingleLineReadout()
+    }
+
+    private func breakdownOutflowText(_ text: String) -> some View {
+        Text("↓ \(text)")
+            .foregroundStyle(DirectionBColor.vermilion)
+            .directionBSingleLineReadout()
     }
 
     private var currencyMenuPill: some View {
@@ -125,6 +168,7 @@ struct CashFlowHeatmapCard: View {
                     Text(option.title)
                         .font(DirectionBFont.monoBadge)
                         .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
+                        .directionBSingleLineReadout()
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background {
@@ -144,16 +188,25 @@ struct CashFlowHeatmapCard: View {
     }
 
     private var heatmapGridSection: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            VStack(spacing: 3) {
-                ForEach(Array(Self.weekdayRailLabels.enumerated()), id: \.offset) { _, label in
-                    Text(label)
-                        .font(DirectionBFont.monoEyebrow)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .frame(width: 12, height: 14)
+        HStack(alignment: .top, spacing: 8) {
+            VStack(spacing: 6) {
+                Text(" ")
+                    .font(DirectionBFont.monoEyebrow)
+                    .lineLimit(1)
+                    .hidden()
+
+                VStack(spacing: 3) {
+                    ForEach(Array(Self.weekdayRailLabels.enumerated()), id: \.offset) { _, label in
+                        Text(label)
+                            .font(DirectionBFont.monoEyebrow)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                            .frame(minWidth: 14, minHeight: 14, maxHeight: 14)
+                    }
                 }
             }
-            .padding(.top, 20)
+            .padding(.vertical, 3)
             .accessibilityHidden(true)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -172,7 +225,8 @@ struct CashFlowHeatmapCard: View {
                         }
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 3)
             }
             .defaultScrollAnchor(.trailing)
         }
@@ -190,6 +244,7 @@ struct CashFlowHeatmapCard: View {
                 }
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
+                .directionBSingleLineReadout()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(block.fullLabel) statement")

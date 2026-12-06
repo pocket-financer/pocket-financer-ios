@@ -13,7 +13,8 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
     }
 
     func testTimelineOrdersDaysAndIntraDayEntriesMonotonicallyNewestFirst() throws {
-        let calendar = fixedCalendar
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
         let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 19)))
         let tMorning = try XCTUnwrap(
             calendar.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 8, minute: 51))
@@ -446,5 +447,103 @@ final class TimelineAndGroundedEditorTests: XCTestCase {
         )
         XCTAssertEqual(tombstonedAlert.status, .rejected)
         XCTAssertEqual(tombstonedAlert.rawBody, "")
+    }
+
+    func testSavedAccountSelectionUpdatesAccountFieldDisplayAndGuardsOutOfBoundsDirectionToken() {
+        let account = Account(name: "HDFC ··4821", bank: "HDFC", kind: .card, suffix: "4821")
+        var draft = GroundedEditorDraft(
+            mode: .edit,
+            sourceText: "Debited 500",
+            tokens: GroundedWordTokenizer.tokenize("Debited 500"),
+            direction: .debit,
+            currencyCode: "INR",
+            selectedAccountID: account.id,
+            createNewAccount: false,
+            isManualFallbackExpanded: true
+        )
+
+        XCTAssertEqual(
+            draft.fieldDisplayValue(for: .account, accounts: [account]),
+            TransactionAccountFilter.displayLabel(for: account)
+        )
+
+        draft.directionTokenIndex = 99
+        XCTAssertNil(draft.directionSpan)
+        XCTAssertEqual(draft.fieldDisplayValue(for: .direction), "Debit (Out)")
+    }
+
+    func testValidateEditDraftAndManualFollowUpCorrectionsAndRevision() throws {
+        let account = Account(name: "HDFC ··4821", bank: "HDFC", kind: .card, suffix: "4821")
+        var invalidDraft = GroundedEditorDraft(
+            mode: .edit,
+            sourceText: "",
+            tokens: [],
+            direction: .debit,
+            currencyCode: "INR",
+            customMerchant: "",
+            customAmountText: "500",
+            selectedAccountID: account.id,
+            createNewAccount: false,
+            isManualFallbackExpanded: true
+        )
+        XCTAssertThrowsError(try GroundedEditorCommandBuilder.validateEditDraft(invalidDraft, accounts: [account])) {
+            error in
+            XCTAssertEqual(error as? GroundedEditorSubmissionError, .missingMerchant)
+        }
+
+        invalidDraft.customMerchant = "Blue Tokai"
+        XCTAssertNoThrow(try GroundedEditorCommandBuilder.validateEditDraft(invalidDraft, accounts: [account]))
+
+        let tx = Transaction(
+            amountMinorUnits: 50_000,
+            currencyCode: "INR",
+            merchant: "Unspecified counterparty",
+            occurredAt: TestFixtures.receivedAt,
+            direction: .debit,
+            accountID: account.id,
+            accountLabel: account.name,
+            parserName: "test",
+            reviewState: .confirmed,
+            sourceAlertID: UUID(),
+            amountEvidenceText: "500.00",
+            dateEvidenceText: nil
+        )
+        let priorRevision = SmsTransactionRevision(
+            transactionID: tx.id,
+            sourceAlertID: tx.sourceAlertID,
+            stableEventID: tx.id,
+            revision: 2,
+            previousRevisionID: nil,
+            operationID: nil,
+            feedbackActionID: nil,
+            amountMinorUnits: tx.amountMinorUnits,
+            currencyCode: tx.currencyCode,
+            currencyScale: 2,
+            direction: tx.directionRawValue,
+            merchant: tx.merchant,
+            accountID: account.id,
+            occurredAt: tx.occurredAt,
+            provenance: "user_confirmed_source_span_revision",
+            isCurrentProjection: true,
+            createdAt: TestFixtures.receivedAt
+        )
+        let followUp = GroundedManualFollowUp(
+            merchant: "Blue Tokai",
+            amountMinorUnits: 64_000,
+            direction: .debit,
+            currencyCode: "INR",
+            changedMerchant: true,
+            changedAmount: true
+        )
+
+        let command = GroundedEditorCommandBuilder.buildManualFollowUpEditCommand(
+            followUp: followUp,
+            transaction: tx,
+            accountID: account.id,
+            previousRevision: priorRevision
+        )
+        XCTAssertEqual(command.expectedRevision, 2)
+        XCTAssertEqual(command.corrections.map(\.field), ["counterparty", "amount_minor_units"])
+        XCTAssertEqual(command.corrections.map(\.newValue), ["Blue Tokai", "64000"])
     }
 }

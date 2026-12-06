@@ -25,14 +25,17 @@ struct ModelStatusLoadingView: View {
         HStack(alignment: .top, spacing: 12) {
             ProgressView()
                 .controlSize(.small)
+                .tint(DirectionBColor.inkMuted)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Checking on-device model")
-                    .font(.headline)
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                 Text("Pocket Financer remains usable while this check finishes.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
