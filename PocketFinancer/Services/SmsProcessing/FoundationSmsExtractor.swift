@@ -63,27 +63,6 @@ nonisolated struct FlatSmsExtraction: Codable, Equatable, Sendable {
         self.counterpartyEnd = counterpartyEnd
         self.counterpartyText = counterpartyText
     }
-
-    enum CodingKeys: String, CodingKey {
-        case decision
-        case amountValue = "amount_value"
-        case amountCurrency = "amount_currency"
-        case amountStart = "amount_start"
-        case amountEnd = "amount_end"
-        case amountText = "amount_text"
-        case directionValue = "direction_value"
-        case directionStart = "direction_start"
-        case directionEnd = "direction_end"
-        case directionText = "direction_text"
-        case accountReference = "account_reference"
-        case accountStart = "account_start"
-        case accountEnd = "account_end"
-        case accountText = "account_text"
-        case counterpartyValue = "counterparty_value"
-        case counterpartyStart = "counterparty_start"
-        case counterpartyEnd = "counterparty_end"
-        case counterpartyText = "counterparty_text"
-    }
 }
 
 nonisolated protocol FoundationSmsExtracting: Sendable {

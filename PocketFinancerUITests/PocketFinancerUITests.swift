@@ -292,6 +292,7 @@ final class PocketFinancerUITests: XCTestCase {
         let importAlert = app.alerts["Import result"]
         XCTAssertTrue(importAlert.waitForExistence(timeout: 15))
         importAlert.buttons["Done"].tap()
+        XCTAssertTrue(manualBody.waitForNonExistence(timeout: 15))
     }
 
     @MainActor
@@ -314,6 +315,7 @@ final class PocketFinancerUITests: XCTestCase {
         let reviewRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
         ).firstMatch
+        XCTAssertTrue(reviewRow.waitForExistence(timeout: 15))
         XCTAssertTrue(waitForHittable(reviewRow, timeout: 10))
         reviewRow.tap()
 
@@ -408,20 +410,31 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
-    private func isWithinSafeViewport(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+    private func isElementCenterInViewport(
+        _ element: XCUIElement,
+        in app: XCUIApplication
+    ) -> Bool {
         guard element.exists else { return false }
         let frame = element.frame
-        let viewportHeight = app.frame.height
-        return !frame.isEmpty && frame.midY > 60 && frame.midY < viewportHeight - 72
+        guard !frame.isEmpty, frame.width > 0, frame.height > 0 else { return false }
+        let windowFrame = app.windows.firstMatch.frame
+        let bounds = windowFrame.isEmpty ? app.frame : windowFrame
+        guard !bounds.isEmpty else { return false }
+        let safeTop = bounds.minY + 110
+        let safeBottom = bounds.maxY - 85
+        return frame.midY >= safeTop
+            && frame.midY <= safeBottom
+            && frame.midX >= bounds.minX
+            && frame.midX <= bounds.maxX
     }
 
     @MainActor
     private func scrollToHittable(
         _ element: XCUIElement,
         in app: XCUIApplication,
-        maximumSwipes: Int = 6
+        maximumSwipes: Int = 8
     ) -> Bool {
-        if isWithinSafeViewport(element, in: app) && waitForHittable(element, timeout: 4.0) {
+        if isElementCenterInViewport(element, in: app) && waitForHittable(element, timeout: 2.0) {
             return true
         }
         let viewportHeight = app.frame.height
@@ -431,11 +444,11 @@ final class PocketFinancerUITests: XCTestCase {
             } else {
                 scrollContent(in: app, downward: true)
             }
-            if isWithinSafeViewport(element, in: app) && waitForHittable(element, timeout: 2.5) {
+            if isElementCenterInViewport(element, in: app) && waitForHittable(element, timeout: 2.5) {
                 return true
             }
         }
-        return false
+        return isElementCenterInViewport(element, in: app) && waitForHittable(element, timeout: 2.0)
     }
 
     @MainActor

@@ -38,36 +38,65 @@ nonisolated enum SmsPrefilter {
             + #"\b(?:will|shall|may|might|would|should|scheduled\s+to|set\s+to|about\s+to|"#
             + #"going\s+to|yet\s+to|not(?:\s+been)?)\s+"#
             + #"(?:be\s+)?(?:debited|credited|spent|deducted|withdrawn|deposited|transferred|"#
-            + #"refunded|reversed|charged)\b"#
+            + #"refunded|reversed|charged|paid|purchased)\b"#
             + #")"#
     )
+    private static let inrMarker = #"(?:(?<![a-z])(?:rs\.?|inr)(?![a-z])|₹)"#
     private static let completedGuard = RegexPattern(
-        #"\b(?:"#
-            + #"debited|credited|spent|deducted|withdrawn|deposited|transferred|refunded|reversed|"#
-            + #"autopaid|auto-?debited|sent\s+(?:rs|inr|₹)|money\s+transfer|"#
-            + #"payment\s+of\s+(?:rs\.?|inr|₹).*(?:successful|received)|"#
-            + #"transaction\s+of\s+(?:rs\.?|inr|₹).*successful|"#
-            + #"has\s+been\s+received|received\s+towards|without\s+otp|txn\s+(?:rs\.?|inr|₹)"#
-            + #")\b"#
+        #"(?:"#
+            + #"\b(?:debited|credited|spent|deducted|withdrawn|deposited|transferred|refunded|"#
+            + #"reversed|paid|charged|purchased|autopaid|auto-?debited|money\s+transfer|"#
+            + #"has\s+been\s+received|received\s+towards|without\s+otp)\b|"#
+            + #"\b(?:sent|txn)\s+"#
+            + inrMarker
+            + #"|"#
+            + #"\bpayment\s+of\s+"#
+            + inrMarker
+            + #".*\b(?:successful|received)\b|"#
+            + #"\btransaction\s+of\s+"#
+            + inrMarker
+            + #".*\bsuccessful\b"#
+            + #")"#
     )
     private static let gamingPromo = RegexPattern(
         #"\b(?:rummy|my11circle|dream11|junglee\s*rummy|mpl\s*pro|winzo)\b"#
     )
+    private static let gamingSpamCue = RegexPattern(
+        #"\b(?:bonus|win(?:ning)?|download|play|free|claim|offer|prize|jackpot)\b"#
+    )
+    private static let debitCompleted = RegexPattern(
+        #"\b(?:debited|spent|deducted|withdrawn|paid|charged|purchased|autopaid|auto-?debited)\b"#
+    )
     private static let collectOrMandateRequest = RegexPattern(
         #"(?:"#
-            + #"\bhas\s+requested\s+(?:rs\.?|inr|₹|money)\b|"#
+            + #"\bhas\s+requested\s+(?:"#
+            + inrMarker
+            + #"|\bmoney\b)|"#
             + #"\bonce\s+approved,?\s*(?:money|the\s+amount)\s+will\s+be\s+debited\b|"#
             + #"\bon\s+approving\s+the\s+request\b|"#
             + #"\bupi[- ]mandate\s+request\b|"#
             + #"\bcollect\s+request\b"#
             + #")"#
     )
+    private static let otpSameSentence160 = #"(?:\.(?!\s+[a-z])|[^.!?]){0,160}?"#
+    private static let otpSameSentence80 = #"(?:\.(?!\s+[a-z])|[^.!?]){0,80}?"#
+    private static let otpKeyword =
+        #"\b(?:otp|one[- ]time[- ]password|verification\s+code|security\s+code|"#
+        + #"login\s+code|auth(?:entication)?\s+code)\b"#
     private static let otpVerification = RegexPattern(
         #"(?:"#
-            + #"\b(?:otp|one[- ]time[- ]password|verification\s+code|security\s+code|"#
-            + #"login\s+code|auth(?:entication)?\s+code)\b.*\b(?:is|for|:)\b|"#
-            + #"\b\d{4,8}\b\s+is\s+(?:your|the)\s+(?:otp|one[- ]time[- ]password|"#
-            + #"verification\s+code|security\s+code|secret\s+code|pin|mpin)|"#
+            + otpKeyword
+            + otpSameSentence160
+            + #"(?:\b(?:is|for)\b|:)"#
+            + otpSameSentence80
+            + #"\b\d{4,8}\b|"#
+            + otpKeyword
+            + otpSameSentence80
+            + #"\b\d{4,8}\b"#
+            + otpSameSentence80
+            + #"(?:\b(?:is|for)\b|:)|"#
+            + #"\b\d{4,8}\b\s+is\s+(?:(?:your|the)\s+)?(?:otp|one[- ]time[- ]password|"#
+            + #"verification\s+code|security\s+code|secret\s+code|pin|mpin)\b|"#
             + #"\botp\s*(?:is|:|-)\s*\d{4,8}\b|"#
             + #"\buse\s+(?:otp\s*)?\d{4,8}\s+(?:as|to)\b"#
             + #")"#
@@ -97,12 +126,13 @@ nonisolated enum SmsPrefilter {
     )
     private static let financialCue = RegexPattern(
         #"(?:"#
-            + #"rs\.?|inr|₹|usd|\$|eur|€|gbp|£|aed|sgd|aud|cad|jpy|¥|"#
+            + #"(?<![a-z])(?:rs\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|jpy|chf)(?![a-z])|"#
+            + #"\brupees?\b|₹|\$|€|£|¥|"#
             + #"\b(?:bank|a/c|acct|account|card|upi|vpa|neft|imps|rtgs|wallet|"#
             + #"paytm|phonepe|gpay|simpl|slice|onecard|cred|apay|amazon\s*pay|"#
-            + #"debited|credited|spent|paid|deducted|withdrawn|deposited|transferred|"#
-            + #"received|refund|reversed|txn|transaction|payment|bill|emi|mandate|"#
-            + #"autopay|balance|salary|dividend|sip|redemption|payout)\b"#
+            + #"debited|credited|spent|paid|charged|purchase|purchased|deducted|withdrawn|"#
+            + #"deposited|transferred|received|refund|reversed|txn|transaction|payment|bill|"#
+            + #"emi|mandate|autopay|balance|salary|dividend|sip|redemption|payout)\b"#
             + #")"#
     )
 
@@ -113,11 +143,14 @@ nonisolated enum SmsPrefilter {
         if !hasDigit.containsMatch(in: body) {
             return Result(decision: .exclude, reason: .noDigits)
         }
-        if gamingPromo.containsMatch(in: body) {
-            return Result(decision: .exclude, reason: .gamingPromo)
-        }
         let sanitized = futureOrConditional.replacingMatches(in: body, with: " ")
         let hasCompleted = completedGuard.containsMatch(in: sanitized)
+        let isGamingSpam =
+            gamingSpamCue.containsMatch(in: body)
+            && !debitCompleted.containsMatch(in: sanitized)
+        if gamingPromo.containsMatch(in: body) && (!hasCompleted || isGamingSpam) {
+            return Result(decision: .exclude, reason: .gamingPromo)
+        }
         if !hasCompleted && collectOrMandateRequest.containsMatch(in: body) {
             return Result(decision: .exclude, reason: .collectOrMandateRequest)
         }
