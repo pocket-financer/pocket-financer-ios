@@ -305,7 +305,9 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-daily-prompt-time-picker")
                     }
                     .padding(14)
+                }
 
+                if Self.showsNotificationPermissionRow(for: processingState.mode) {
                     DirectionBHairlineRule()
 
                     notificationPermissionRow
@@ -686,6 +688,9 @@ struct SettingsView: View {
         }
         let after = LocalDataService(context: modelContext).diagnostics()
         resultMessage = Self.retryStatusMessage(retried: retried, before: before, after: after)
+        await DailySyncNotificationManager.refreshDailySchedule(
+            pendingCount: AlertIngestionService.pendingAlertCount(in: modelContext)
+        )
     }
 
     nonisolated static func retryStatusMessage(
@@ -782,12 +787,29 @@ struct SettingsView: View {
     }
 
     private var notificationStatusDetail: String {
-        switch notificationAuthStatus {
-        case .authorized, .provisional, .ephemeral:
+        Self.notificationStatusDetail(for: notificationAuthStatus, mode: processingState.mode)
+    }
+
+    nonisolated static func showsNotificationPermissionRow(for mode: AlertProcessingMode) -> Bool {
+        mode != .manual
+    }
+
+    nonisolated static func notificationStatusDetail(
+        for status: UNAuthorizationStatus,
+        mode: AlertProcessingMode
+    ) -> String {
+        switch (status, mode) {
+        case (.authorized, .instant), (.provisional, .instant), (.ephemeral, .instant):
+            "Count-only instant alerts are enabled. No amounts or alert text appear in notifications."
+        case (.authorized, _), (.provisional, _), (.ephemeral, _):
             "Count-only reminders are enabled. No amounts or alert text appear in notifications."
-        case .denied:
+        case (.denied, .instant):
+            "Notifications are off in iOS Settings. Enable them to receive instant count-only sync alerts."
+        case (.denied, _):
             "Notifications are off in iOS Settings. Enable them to receive the daily Sync Now prompt."
-        case .notDetermined:
+        case (.notDetermined, .instant):
+            "Allow local notifications so Pocket Financer can post count-only alerts after instant sync."
+        case (.notDetermined, _):
             "Allow local notifications so Pocket Financer can post your daily Sync Now reminder."
         @unknown default:
             "Local notification status unavailable."

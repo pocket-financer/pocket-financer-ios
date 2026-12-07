@@ -117,7 +117,8 @@ struct ImportTransactionAlertIntent: AppIntent {
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
-                    origin: .shortcut
+                    origin: .shortcut,
+                    discardPrefilterExcluded: true
                 )
                 let pendingCount = AlertIngestionService.pendingAlertCount(in: context)
                 await DailySyncNotificationManager.refreshDailySchedule(
@@ -134,6 +135,7 @@ struct ImportTransactionAlertIntent: AppIntent {
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
                     origin: .shortcut,
+                    discardPrefilterExcluded: true,
                     openDatabase: openDatabase
                 )
             }

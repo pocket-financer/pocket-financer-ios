@@ -207,7 +207,7 @@ final class DailySyncNotificationAndBatchTests: XCTestCase {
         )
         XCTAssertTrue(unconfirmedClient.addedRequests.isEmpty)
 
-        // Daily mode + onboarded + confirmed currency + 3 pending -> schedules exact non-repeating prompt.
+        // Daily mode + onboarded + confirmed currency + 3 pending -> schedules repeating daily prompt.
         let scheduledClient = MockNotificationCenterClient()
         PrimaryCurrencySettings.confirm("INR", in: defaults)
         await DailySyncNotificationManager.refreshDailySchedule(
@@ -224,9 +224,12 @@ final class DailySyncNotificationAndBatchTests: XCTestCase {
         XCTAssertEqual(request.content.body, "3 alerts waiting to sync locally.")
         XCTAssertEqual(request.content.categoryIdentifier, DailySyncNotificationManager.categoryIdentifier)
         let trigger = try XCTUnwrap(request.trigger as? UNCalendarNotificationTrigger)
-        XCTAssertFalse(trigger.repeats)
+        XCTAssertTrue(trigger.repeats)
         XCTAssertEqual(trigger.dateComponents.hour, 21)
         XCTAssertEqual(trigger.dateComponents.minute, 15)
+        XCTAssertNil(trigger.dateComponents.year)
+        XCTAssertNil(trigger.dateComponents.month)
+        XCTAssertNil(trigger.dateComponents.day)
     }
 
     @MainActor

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 import XCTest
 
 @testable import PocketFinancer
@@ -74,5 +75,32 @@ final class DirectionBSettingsAndPhase5Tests: XCTestCase {
         XCTAssertTrue(message.contains("Retried 2 saved alerts locally."))
         XCTAssertTrue(message.contains("1 imported."))
         XCTAssertTrue(message.contains("1 cleared as non-transaction."))
+    }
+
+    func testNotificationPermissionRowVisibilityAndModeSpecificCopy() {
+        XCTAssertFalse(SettingsView.showsNotificationPermissionRow(for: .manual))
+        XCTAssertTrue(SettingsView.showsNotificationPermissionRow(for: .dailyPrompt))
+        XCTAssertTrue(SettingsView.showsNotificationPermissionRow(for: .instant))
+
+        let instantAuthorized = SettingsView.notificationStatusDetail(for: .authorized, mode: .instant)
+        let dailyAuthorized = SettingsView.notificationStatusDetail(for: .authorized, mode: .dailyPrompt)
+        XCTAssertNotEqual(instantAuthorized, dailyAuthorized)
+        XCTAssertTrue(instantAuthorized.contains("instant"))
+        XCTAssertTrue(instantAuthorized.contains("No amounts or alert text"))
+        XCTAssertTrue(dailyAuthorized.contains("reminders"))
+
+        let instantDenied = SettingsView.notificationStatusDetail(for: .denied, mode: .instant)
+        let dailyDenied = SettingsView.notificationStatusDetail(for: .denied, mode: .dailyPrompt)
+        XCTAssertNotEqual(instantDenied, dailyDenied)
+        XCTAssertTrue(instantDenied.contains("instant"))
+        XCTAssertFalse(instantDenied.contains("daily Sync Now"))
+        XCTAssertTrue(dailyDenied.contains("daily Sync Now"))
+
+        let instantNotDetermined = SettingsView.notificationStatusDetail(for: .notDetermined, mode: .instant)
+        let dailyNotDetermined = SettingsView.notificationStatusDetail(for: .notDetermined, mode: .dailyPrompt)
+        XCTAssertNotEqual(instantNotDetermined, dailyNotDetermined)
+        XCTAssertTrue(instantNotDetermined.contains("instant"))
+        XCTAssertFalse(instantNotDetermined.contains("daily Sync Now"))
+        XCTAssertTrue(dailyNotDetermined.contains("daily Sync Now"))
     }
 }
