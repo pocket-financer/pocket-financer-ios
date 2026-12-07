@@ -34,11 +34,29 @@ final class PocketFinancerAppDelegate: NSObject, UIApplicationDelegate, UNUserNo
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        switch response.actionIdentifier {
+        await handleNotificationResponse(
+            actionIdentifier: response.actionIdentifier,
+            categoryIdentifier: response.notification.request.content.categoryIdentifier
+        )
+    }
+
+    func handleNotificationResponse(
+        actionIdentifier: String,
+        categoryIdentifier: String,
+        coordinator: AlertSyncCoordinator = .shared,
+        runBackgroundSync: (() async -> PendingProcessingSummary?)? = nil
+    ) async {
+        switch actionIdentifier {
         case DailySyncNotificationManager.syncNowActionIdentifier:
-            _ = await AlertSyncCoordinator.shared.runBackgroundNotificationSync()
+            if let runBackgroundSync {
+                _ = await runBackgroundSync()
+            } else {
+                _ = await coordinator.runBackgroundNotificationSync()
+            }
         case UNNotificationDefaultActionIdentifier:
-            AlertSyncCoordinator.shared.requestForegroundSyncOnOpen()
+            if categoryIdentifier == DailySyncNotificationManager.categoryIdentifier {
+                coordinator.requestForegroundSyncOnOpen()
+            }
         default:
             break
         }

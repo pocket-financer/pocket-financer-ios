@@ -63,6 +63,7 @@ enum DailySyncNotificationManager {
     nonisolated static let syncNowActionIdentifier = "SYNC_NOW_ACTION"
     nonisolated static let dailyPromptRequestID = "pocketfinancer.daily-sync-prompt"
     nonisolated static let syncSummaryNotificationID = "pocketfinancer.sync-summary"
+    nonisolated static let syncUnavailableNotificationID = "pocketfinancer.sync-unavailable"
     nonisolated static let instantOutcomeNotificationIDPrefix = "pocketfinancer.instant-outcome."
 
     nonisolated static func shouldScheduleDailyPrompt(
@@ -120,6 +121,14 @@ enum DailySyncNotificationManager {
             title: summary.notificationTitle,
             body: summary.notificationBody,
             categoryIdentifier: summary.remaining > 0 ? categoryIdentifier : nil
+        )
+    }
+
+    nonisolated static func syncUnavailablePayload() -> DailySyncNotificationPayload {
+        DailySyncNotificationPayload(
+            title: "Couldn't sync alerts right now",
+            body: "Open Pocket Financer to finish syncing.",
+            categoryIdentifier: nil
         )
     }
 
@@ -187,17 +196,11 @@ enum DailySyncNotificationManager {
             return
         }
 
-        let triggerDate = AlertProcessingSettings.nextDailyTriggerDate(
-            after: now,
+        let components = DateComponents(
             hour: snapshot.dailyHour,
-            minute: snapshot.dailyMinute,
-            calendar: calendar
+            minute: snapshot.dailyMinute
         )
-        let components = calendar.dateComponents(
-            [.year, .month, .day, .hour, .minute],
-            from: triggerDate
-        )
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
         let payload = dailyPromptPayload(pendingCount: pendingCount)
         let content = UNMutableNotificationContent()
         content.title = payload.title
@@ -259,6 +262,29 @@ enum DailySyncNotificationManager {
         }
         let request = UNNotificationRequest(
             identifier: syncSummaryNotificationID,
+            content: content,
+            trigger: nil
+        )
+        try? await client.add(request)
+    }
+
+    static func postSyncUnavailableNotification(
+        client: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient()
+    ) async {
+        let status = await client.authorizationStatus()
+        guard status == .authorized || status == .provisional || status == .ephemeral else {
+            return
+        }
+        let payload = syncUnavailablePayload()
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.body = payload.body
+        content.sound = .default
+        if let category = payload.categoryIdentifier {
+            content.categoryIdentifier = category
+        }
+        let request = UNNotificationRequest(
+            identifier: syncUnavailableNotificationID,
             content: content,
             trigger: nil
         )

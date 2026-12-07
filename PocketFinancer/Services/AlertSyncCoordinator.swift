@@ -455,6 +455,10 @@ final class AlertSyncCoordinator {
         defaults: UserDefaults = .standard,
         notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient()
     ) async -> PendingProcessingSummary? {
+        guard !isSyncing else { return nil }
+        isSyncing = true
+        defer { isSyncing = false }
+
         let expirationFlag = BackgroundTaskExpirationFlag()
         var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
         backgroundTaskID = backgroundTaskManager.beginBackgroundTask(
@@ -472,6 +476,9 @@ final class AlertSyncCoordinator {
             defaults.bool(forKey: AppPreferenceKey.completedOnboarding),
             PrimaryCurrencySettings.snapshot(in: defaults).isConfirmed
         else {
+            await DailySyncNotificationManager.postSyncUnavailableNotification(
+                client: notificationClient
+            )
             return nil
         }
 
@@ -480,6 +487,9 @@ final class AlertSyncCoordinator {
             database = try await openDatabase()
             try database.refreshFileProtection()
         } catch {
+            await DailySyncNotificationManager.postSyncUnavailableNotification(
+                client: notificationClient
+            )
             return nil
         }
 

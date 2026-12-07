@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SwiftData
+import UserNotifications
 import XCTest
 
 @testable import PocketFinancer
@@ -1341,6 +1342,114 @@ final class AlertIngestionServiceTests: XCTestCase {
         XCTAssertEqual(legacyAlert.lastErrorCode, "extractor_evidence_out_of_bounds")
     }
 
+    func testShortcutIntentTombstonesPrefilterExcludedMessagesWithoutInflatingPendingOrSchedulingDailyPrompt()
+        async throws
+    {
+        let restoreCurrency = TestFixtures.usePrimaryCurrency("INR")
+        defer { restoreCurrency() }
+
+        let suiteName = "PocketFinancerTests.ShortcutPrefilter.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: AppPreferenceKey.completedOnboarding)
+        PrimaryCurrencySettings.confirm("INR", in: defaults)
+
+        let excludedSamples: [(body: String, expectedReason: String)] = [
+            ("Your OTP for login is 123456. Do not share with anyone.", "prefilter_otp_verification"),
+            ("Play Dream11 today and win Rs.500 bonus free!", "prefilter_gaming_promo"),
+            ("Demo Merchant has requested Rs.499 via UPI collect request.", "prefilter_collect_or_mandate_request"),
+        ]
+
+        // 1. Daily prompt mode: excluded Shortcut alerts are tombstoned, pending count stays 0,
+        //    and no daily prompt notification is scheduled.
+        AlertProcessingSettings.setMode(.dailyPrompt, in: defaults)
+        let dailyDB = try TestFixtures.makeInMemoryDatabase()
+        let dailyClient = RecordingNotificationCenterClient()
+        for (offset, sample) in excludedSamples.enumerated() {
+            let receipt = try await ImportTransactionAlertIntent.execute(
+                body: sample.body,
+                sender: "SYNTH-EXCL",
+                receivedAt: TestFixtures.receivedAt.addingTimeInterval(TimeInterval(offset * 10)),
+                sourceApplication: "Messages",
+                defaults: defaults,
+                openDatabase: { dailyDB },
+                notificationClient: dailyClient
+            )
+            XCTAssertEqual(receipt.disposition, .rejected)
+        }
+        XCTAssertEqual(AlertIngestionService.pendingAlertCount(in: dailyDB.container.mainContext), 0)
+        XCTAssertTrue(dailyClient.addedRequests.isEmpty)
+        let dailyAlerts = try dailyDB.container.mainContext.fetch(FetchDescriptor<InboxAlert>())
+        XCTAssertEqual(dailyAlerts.count, excludedSamples.count)
+        for alert in dailyAlerts {
+            XCTAssertEqual(alert.status, .rejected)
+            XCTAssertEqual(alert.rejectionCode, "tombstoned_excluded")
+            XCTAssertTrue(alert.rawBody.isEmpty)
+            XCTAssertTrue(alert.sender.isEmpty)
+            XCTAssertNil(alert.sourceApplication)
+        }
+        let recordedReasons = Set(dailyAlerts.compactMap(\.lastErrorCode))
+        XCTAssertEqual(recordedReasons, Set(excludedSamples.map(\.expectedReason)))
+
+        // Exact replay of a tombstoned excluded alert returns .rejected idempotently without a second row.
+        let replay = try await ImportTransactionAlertIntent.execute(
+            body: excludedSamples[0].body,
+            sender: "SYNTH-EXCL",
+            receivedAt: TestFixtures.receivedAt,
+            sourceApplication: "Messages",
+            defaults: defaults,
+            openDatabase: { dailyDB },
+            notificationClient: dailyClient
+        )
+        XCTAssertEqual(replay.disposition, .rejected)
+        XCTAssertEqual(
+            try dailyDB.container.mainContext.fetch(FetchDescriptor<InboxAlert>()).count,
+            excludedSamples.count
+        )
+        XCTAssertEqual(AlertIngestionService.pendingAlertCount(in: dailyDB.container.mainContext), 0)
+        XCTAssertTrue(dailyClient.addedRequests.isEmpty)
+
+        // A valid financial alert still queues normally and schedules the daily prompt for count 1.
+        let validReceipt = try await ImportTransactionAlertIntent.execute(
+            body: TestFixtures.validBody,
+            sender: "SYNTH-BANK",
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(120),
+            sourceApplication: "Messages",
+            defaults: defaults,
+            openDatabase: { dailyDB },
+            notificationClient: dailyClient
+        )
+        XCTAssertEqual(validReceipt.disposition, .queued)
+        XCTAssertEqual(AlertIngestionService.pendingAlertCount(in: dailyDB.container.mainContext), 1)
+        XCTAssertEqual(dailyClient.addedRequests.count, 1)
+        XCTAssertEqual(dailyClient.addedRequests.first?.content.body, "1 alert waiting to sync locally.")
+
+        // 2. Manual mode: excluded Shortcut alerts are also tombstoned and do not inflate pending count.
+        AlertProcessingSettings.setMode(.manual, in: defaults)
+        let manualDB = try TestFixtures.makeInMemoryDatabase()
+        let manualClient = RecordingNotificationCenterClient()
+        let manualOtp = try await ImportTransactionAlertIntent.execute(
+            body: "Your OTP for login is 654321. Do not share with anyone.",
+            sender: "SYNTH-OTP",
+            receivedAt: TestFixtures.receivedAt,
+            sourceApplication: "Messages",
+            defaults: defaults,
+            openDatabase: { manualDB },
+            notificationClient: manualClient
+        )
+        XCTAssertEqual(manualOtp.disposition, .rejected)
+        XCTAssertEqual(AlertIngestionService.pendingAlertCount(in: manualDB.container.mainContext), 0)
+        XCTAssertTrue(manualClient.addedRequests.isEmpty)
+        let manualAlert = try XCTUnwrap(
+            manualDB.container.mainContext.fetch(FetchDescriptor<InboxAlert>()).first
+        )
+        XCTAssertEqual(manualAlert.status, .rejected)
+        XCTAssertEqual(manualAlert.rejectionCode, "tombstoned_excluded")
+        XCTAssertEqual(manualAlert.lastErrorCode, "prefilter_otp_verification")
+        XCTAssertTrue(manualAlert.rawBody.isEmpty)
+    }
+
     private func enqueueAdmissionFixture(
         _ service: AlertIngestionService,
         receivedAt: Date = TestFixtures.receivedAt
@@ -1353,4 +1462,21 @@ final class AlertIngestionServiceTests: XCTestCase {
             origin: .manual
         )
     }
+}
+
+@MainActor
+private final class RecordingNotificationCenterClient: DailySyncNotificationCenterClient {
+    var addedRequests: [UNNotificationRequest] = []
+    var removedPendingIdentifiers: [[String]] = []
+
+    func setNotificationCategories(_: Set<UNNotificationCategory>) {}
+    func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+    func requestAuthorization(options _: UNAuthorizationOptions) async throws -> Bool { true }
+    func add(_ request: UNNotificationRequest) async throws { addedRequests.append(request) }
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
+        removedPendingIdentifiers.append(identifiers)
+    }
+    func removeDeliveredNotifications(withIdentifiers _: [String]) {}
+    func removeAllPendingNotificationRequests() {}
+    func removeAllDeliveredNotifications() {}
 }

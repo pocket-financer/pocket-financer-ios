@@ -164,6 +164,7 @@ final class AlertIngestionService {
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
+        discardPrefilterExcluded: Bool = false,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
@@ -182,7 +183,8 @@ final class AlertIngestionService {
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
-            origin: origin
+            origin: origin,
+            discardPrefilterExcluded: discardPrefilterExcluded
         )
     }
 
@@ -230,14 +232,17 @@ final class AlertIngestionService {
         return (try? context.fetchCount(descriptor)) ?? 0
     }
 
-    /// Durably saves or deduplicates an alert without filtering or invoking the model.
-    /// This is the complete background App Intent boundary.
+    /// Durably saves or deduplicates an alert without invoking the model.
+    /// When `discardPrefilterExcluded` is true (used by the Shortcut App Intent enqueue path),
+    /// alerts deterministically excluded by `SmsPrefilter` are persisted directly as body-free
+    /// tombstones so they never inflate pending counts or trigger daily sync reminders.
     func enqueue(
         body: String,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
-        origin: AlertOrigin
+        origin: AlertOrigin,
+        discardPrefilterExcluded: Bool = false
     ) throws -> IngestionReceipt {
         let resolvedSender = sender ?? ""
         let resolvedDate = receivedAt ?? .now
@@ -272,6 +277,21 @@ final class AlertIngestionService {
             rawBody: body,
             receivedAt: resolvedDate
         )
+        let prefilterExclusion: SmsPrefilter.Reason?
+        if discardPrefilterExcluded {
+            let evaluation = SmsPrefilter.evaluate(body)
+            prefilterExclusion = evaluation.decision == .exclude ? evaluation.reason : nil
+        } else {
+            prefilterExclusion = nil
+        }
+
+        if let exclusionReason = prefilterExclusion {
+            alert.eraseSensitiveEvidence(now: alert.createdAt)
+            alert.status = .rejected
+            alert.rejectionCode = "tombstoned_excluded"
+            alert.lastErrorCode = "prefilter_\(exclusionReason.rawValue)"
+        }
+
         context.insert(alert)
         let metadataPayload =
             #"{"sender_supplied":\#(sender != nil),"timestamp_supplied":\#(receivedAt != nil),"source_application_supplied":\#(sourceApplication != nil)}"#
@@ -284,10 +304,13 @@ final class AlertIngestionService {
                 occurredAt: alert.createdAt
             ))
 
-        // This is the crash-recovery boundary: evidence is committed before filtering
-        // or model work, and a successful return always means it can be processed later.
+        // This is the crash-recovery boundary: evidence is committed before model work,
+        // and a successful return always means eligible alerts can be processed later.
         try save()
-        return IngestionReceipt(alertID: alert.id, disposition: .queued)
+        return IngestionReceipt(
+            alertID: alert.id,
+            disposition: prefilterExclusion != nil ? .rejected : .queued
+        )
     }
 
     func ingest(
