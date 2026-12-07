@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import SwiftData
 
 enum ImportTransactionAlertIntentError: Error, LocalizedError, Sendable {
     case localStoreUnavailable
@@ -54,18 +55,88 @@ struct ImportTransactionAlertIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let receipt = try await Self.execute(
+            body: body,
+            sender: sender,
+            receivedAt: receivedAt,
+            sourceApplication: sourceApplication
+        )
+        return .result(
+            value: receipt.disposition.rawValue,
+            dialog: IntentDialog(stringLiteral: receipt.safeDialog)
+        )
+    }
+
+    @MainActor
+    static func execute(
+        body: String,
+        sender: String?,
+        receivedAt: Date?,
+        sourceApplication: String?,
+        defaults: UserDefaults = .standard,
+        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        openDatabase: @MainActor () async throws -> AppDatabase = {
+            try await AppDatabase.openShared()
+        },
+        notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient()
+    ) async throws -> IngestionReceipt {
+        let settings = AlertProcessingSettings.snapshot(in: defaults)
+        let completedOnboarding = defaults.bool(forKey: AppPreferenceKey.completedOnboarding)
+        let isCurrencyConfirmed = PrimaryCurrencySettings.snapshot(in: defaults).isConfirmed
+
         do {
-            let receipt = try await AlertIngestionService.enqueueLive(
-                body: body,
-                sender: sender,
-                receivedAt: receivedAt,
-                sourceApplication: sourceApplication,
-                origin: .shortcut
-            )
-            return .result(
-                value: receipt.disposition.rawValue,
-                dialog: IntentDialog(stringLiteral: receipt.safeDialog)
-            )
+            switch settings.mode {
+            case .instant where completedOnboarding && isCurrencyConfirmed:
+                let receipt = try await AlertIngestionService.ingestLive(
+                    body: body,
+                    sender: sender,
+                    receivedAt: receivedAt,
+                    sourceApplication: sourceApplication,
+                    origin: .shortcut,
+                    smsExtractor: smsExtractor,
+                    openDatabase: openDatabase
+                )
+                await DailySyncNotificationManager.postInstantOutcomeNotification(
+                    for: receipt.disposition,
+                    client: notificationClient
+                )
+                return receipt
+
+            case .dailyPrompt:
+                let database: AppDatabase
+                do {
+                    database = try await openDatabase()
+                    try database.refreshFileProtection()
+                } catch {
+                    throw AlertIngestionError.storeUnavailable
+                }
+                let context = database.container.mainContext
+                let service = AlertIngestionService(context: context)
+                let receipt = try service.enqueue(
+                    body: body,
+                    sender: sender,
+                    receivedAt: receivedAt,
+                    sourceApplication: sourceApplication,
+                    origin: .shortcut
+                )
+                let pendingCount = AlertIngestionService.pendingAlertCount(in: context)
+                await DailySyncNotificationManager.refreshDailySchedule(
+                    pendingCount: pendingCount,
+                    defaults: defaults,
+                    client: notificationClient
+                )
+                return receipt
+
+            case .manual, .instant:
+                return try await AlertIngestionService.enqueueLive(
+                    body: body,
+                    sender: sender,
+                    receivedAt: receivedAt,
+                    sourceApplication: sourceApplication,
+                    origin: .shortcut,
+                    openDatabase: openDatabase
+                )
+            }
         } catch AlertIngestionError.storeUnavailable {
             throw ImportTransactionAlertIntentError.localStoreUnavailable
         } catch {

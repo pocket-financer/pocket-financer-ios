@@ -2,18 +2,23 @@ import AppIntents
 import Foundation
 import SwiftData
 import SwiftUI
+import UIKit
+import UserNotifications
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @AppStorage(AppPreferenceKey.completedOnboarding) private var completedOnboarding = true
     @AppStorage(ExtractionValidationSettings.strictSpanCoordinatesKey)
     private var strictSpanCoordinates = ExtractionValidationSettings.defaultStrictSpanCoordinates
     @AppAppearanceState private var appearance
+    @AlertProcessingState private var processingState
     @PrimaryCurrencyState private var primaryCurrencyState
     @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
     @Query private var alerts: [InboxAlert]
     @State private var modelDiagnostic: ModelDiagnostic?
+    @State private var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     @State private var diagnosticsExpanded = false
     @State private var retrying = false
     @State private var showingEraseConfirmation = false
@@ -55,7 +60,13 @@ struct SettingsView: View {
             .onChange(of: primaryCurrencyState.currentCode) { _, newValue in
                 selectedPrimaryCurrency = newValue
             }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task { await refreshNotificationAuthorizationStatus() }
+                }
+            }
             .task {
+                await refreshNotificationAuthorizationStatus()
                 guard modelDiagnostic == nil else { return }
                 let loaded = await ModelDiagnostics.loadCurrent()
                 guard !Task.isCancelled else { return }
@@ -135,10 +146,14 @@ struct SettingsView: View {
                     Button {
                         let waitingAlerts = diagnostics.pending
                         PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
+                        Task {
+                            let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+                            await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
+                        }
                         resultMessage =
                             waitingAlerts > 0
                             ? "Primary currency confirmed as \(selectedPrimaryCurrency). "
-                                + "Waiting alerts are now being processed locally."
+                                + "Tap Sync on Home to process waiting alerts locally."
                             : "Primary currency confirmed as \(selectedPrimaryCurrency) for future alert processing."
                     } label: {
                         Text(
@@ -218,8 +233,87 @@ struct SettingsView: View {
     }
 
     private var shortcutsIngestionSection: some View {
-        settingsSection("SHORTCUTS INGESTION") {
+        settingsSection("ALERT PROCESSING & SHORTCUTS") {
             VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Alert processing")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text("Choose when forwarded Shortcut alerts run locally")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+
+                    HStack(spacing: 2) {
+                        ForEach(AlertProcessingMode.allCases) { mode in
+                            let isSelected = processingState.mode == mode
+                            Button {
+                                selectProcessingMode(mode)
+                            } label: {
+                                Text(mode.title)
+                                    .font(DirectionBFont.monoBadge)
+                                    .foregroundStyle(
+                                        isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted
+                                    )
+                                    .directionBSingleLineReadout()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background {
+                                        if isSelected {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(DirectionBColor.surface)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("settings-processing-mode-\(mode.rawValue)")
+                        }
+                    }
+                    .padding(2)
+                    .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+
+                    Text(processingState.mode.summaryDescription)
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+
+                if processingState.mode == .dailyPrompt {
+                    DirectionBHairlineRule()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Daily prompt time")
+                                .font(DirectionBFont.bodyMedium)
+                                .foregroundStyle(DirectionBColor.inkPrimary)
+                            Text("Fires only when waiting alerts exist")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        DatePicker(
+                            "Daily prompt time",
+                            selection: dailyPromptTimeBinding,
+                            displayedComponents: .hourAndMinute
+                        )
+                        .labelsHidden()
+                        .tint(DirectionBColor.vermilion)
+                        .accessibilityIdentifier("settings-daily-prompt-time-picker")
+                    }
+                    .padding(14)
+
+                    DirectionBHairlineRule()
+
+                    notificationPermissionRow
+                        .padding(14)
+                }
+
+                DirectionBHairlineRule()
+
                 NavigationLink {
                     AutomationSetupView()
                 } label: {
@@ -620,8 +714,134 @@ struct SettingsView: View {
         return parts.joined(separator: " ")
     }
 
+    private var dailyPromptTimeBinding: Binding<Date> {
+        Binding(
+            get: { processingState.dailyTimeDate() },
+            set: { newDate in
+                let components = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                let hour = components.hour ?? AlertProcessingSettings.defaultDailyHour
+                let minute = components.minute ?? AlertProcessingSettings.defaultDailyMinute
+                $processingState.setDailyTime(hour: hour, minute: minute)
+                Task { await refreshDailySyncSchedule(requestPermissionIfNeeded: false) }
+            }
+        )
+    }
+
+    private var notificationPermissionRow: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Notifications")
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                Text(notificationStatusDetail)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(notificationStatusColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            switch notificationAuthStatus {
+            case .authorized, .provisional, .ephemeral:
+                Text("Allowed")
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.green)
+                    .directionBSingleLineReadout()
+                    .accessibilityIdentifier("settings-notifications-allowed")
+            case .denied:
+                Button {
+                    openSystemNotificationSettings()
+                } label: {
+                    Text("Open Settings")
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                }
+                .buttonStyle(.plain)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("settings-notifications-open-settings")
+            case .notDetermined:
+                Button {
+                    Task { await requestNotificationPermissionAndRefresh() }
+                } label: {
+                    Text("Allow")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            DirectionBColor.vermilionSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("settings-notifications-allow")
+            @unknown default:
+                EmptyView()
+            }
+        }
+    }
+
+    private var notificationStatusDetail: String {
+        switch notificationAuthStatus {
+        case .authorized, .provisional, .ephemeral:
+            "Count-only reminders are enabled. No amounts or alert text appear in notifications."
+        case .denied:
+            "Notifications are off in iOS Settings. Enable them to receive the daily Sync Now prompt."
+        case .notDetermined:
+            "Allow local notifications so Pocket Financer can post your daily Sync Now reminder."
+        @unknown default:
+            "Local notification status unavailable."
+        }
+    }
+
+    private var notificationStatusColor: Color {
+        switch notificationAuthStatus {
+        case .authorized, .provisional, .ephemeral:
+            DirectionBColor.inkMuted
+        case .denied:
+            DirectionBColor.amber
+        case .notDetermined:
+            DirectionBColor.inkMuted
+        @unknown default:
+            DirectionBColor.inkMuted
+        }
+    }
+
+    private func selectProcessingMode(_ mode: AlertProcessingMode) {
+        $processingState.setMode(mode)
+        Task { await refreshDailySyncSchedule(requestPermissionIfNeeded: mode != .manual) }
+    }
+
+    private func refreshNotificationAuthorizationStatus() async {
+        notificationAuthStatus = await DailySyncNotificationManager.authorizationStatus()
+    }
+
+    private func requestNotificationPermissionAndRefresh() async {
+        _ = await DailySyncNotificationManager.requestAuthorizationIfNeeded()
+        await refreshNotificationAuthorizationStatus()
+        let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+        await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
+    }
+
+    private func refreshDailySyncSchedule(requestPermissionIfNeeded: Bool) async {
+        if requestPermissionIfNeeded {
+            _ = await DailySyncNotificationManager.requestAuthorizationIfNeeded()
+            await refreshNotificationAuthorizationStatus()
+        }
+        let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+        await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
+    }
+
+    private func openSystemNotificationSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
     private func eraseAll() {
         do {
+            AlertSyncCoordinator.shared.reset()
+            AlertProcessingSettings.reset()
+            DailySyncNotificationManager.clearAllSyncNotifications()
             liveEngine?.resetToIdle()
             try LocalDataService(context: modelContext).eraseAll()
             resultMessage = "All local Pocket Financer data was erased."

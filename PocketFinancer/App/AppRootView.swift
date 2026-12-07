@@ -7,14 +7,7 @@ struct AppRootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var liveEngine = LiveEngineCoordinator()
-
-    private var drainTrigger: PendingAlertDrainTrigger {
-        PendingAlertDrainPolicy.trigger(
-            completedOnboarding: completedOnboarding,
-            scenePhase: scenePhase,
-            confirmedPrimaryCurrency: primaryCurrency.confirmedCode
-        )
-    }
+    @State private var syncCoordinator = AlertSyncCoordinator.shared
 
     var body: some View {
         ZStack {
@@ -28,6 +21,7 @@ struct AppRootView: View {
                 }
             }
             .environment(liveEngine)
+            .environment(syncCoordinator)
 
             if scenePhase != .active {
                 PrivacyShieldView()
@@ -37,43 +31,49 @@ struct AppRootView: View {
         .sheet(isPresented: $liveEngine.isInspectorPresented) {
             LiveEngineInspectorSheet(liveEngine: liveEngine)
         }
-        .task(id: drainTrigger) {
-            guard drainTrigger.mayDrain else { return }
-
-            // Commit the active scene before model discovery or inbox work can
-            // occupy the main actor. Changing the task ID requests cancellation as
-            // soon as the owner leaves the active scene or updates currency confirmation.
-            await Task.yield()
-            guard !Task.isCancelled, drainTrigger.mayDrain else { return }
-            await drainPendingAlerts()
+        .onAppear {
+            startPendingNotificationLaunchSyncIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active {
+                syncCoordinator.cancelForegroundSync(liveEngine: liveEngine)
+            }
+            if newPhase == .background {
+                Task { await refreshDailyNotificationSchedule() }
+            }
+            if newPhase == .active {
+                startPendingNotificationLaunchSyncIfNeeded()
+            }
+        }
+        .onChange(of: syncCoordinator.pendingNotificationLaunchSync) { _, isPending in
+            if isPending {
+                startPendingNotificationLaunchSyncIfNeeded()
+            }
+        }
+        .onChange(of: completedOnboarding) { _, _ in
+            startPendingNotificationLaunchSyncIfNeeded()
+        }
+        .onChange(of: primaryCurrency.confirmedCode) { _, _ in
+            startPendingNotificationLaunchSyncIfNeeded()
         }
     }
 
-    private func drainPendingAlerts() async {
-        guard drainTrigger.mayDrain else { return }
-        let sessionToken = liveEngine.beginSession()
-        let task = Task { @MainActor in
-            let service = AlertIngestionService(
-                context: modelContext,
-                liveObserver: liveEngine.makeIngestionObserver(sessionToken: sessionToken)
-            )
-            // Process bounded batches until fewer than the requested limit complete.
-            // Each operation is independently claimed/fenced, and scene cancellation
-            // or user stop cancels the loop.
-            while true {
-                guard !Task.isCancelled, drainTrigger.mayDrain else { return }
-                let completed = await service.processPending(limit: 8)
-                if completed < 8 { return }
-                await Task.yield()
-            }
-        }
-        liveEngine.registerTask(task, for: sessionToken)
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        liveEngine.finishSession(sessionToken)
+    private func startPendingNotificationLaunchSyncIfNeeded() {
+        guard
+            PendingAlertDrainPolicy.shouldStartForegroundSync(
+                completedOnboarding: completedOnboarding,
+                scenePhase: scenePhase,
+                confirmedPrimaryCurrency: primaryCurrency.confirmedCode,
+                isExplicitSyncRequest: syncCoordinator.pendingNotificationLaunchSync
+            ),
+            syncCoordinator.consumeNotificationLaunchSync()
+        else { return }
+        syncCoordinator.startForegroundSync(context: modelContext, liveEngine: liveEngine)
+    }
+
+    private func refreshDailyNotificationSchedule() async {
+        let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+        await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
     }
 }
 
@@ -110,6 +110,8 @@ struct PendingAlertDrainTrigger: Equatable, Hashable, Sendable {
 }
 
 enum PendingAlertDrainPolicy {
+    nonisolated static let autoDrainsOnAppOpen = false
+
     nonisolated static func mayDrain(completedOnboarding: Bool, scenePhase: ScenePhase) -> Bool {
         completedOnboarding && scenePhase == .active
     }
@@ -124,6 +126,20 @@ enum PendingAlertDrainPolicy {
             scenePhase: scenePhase,
             confirmedPrimaryCurrency: confirmedPrimaryCurrency
         ).mayDrain
+    }
+
+    nonisolated static func shouldStartForegroundSync(
+        completedOnboarding: Bool,
+        scenePhase: ScenePhase,
+        confirmedPrimaryCurrency: String?,
+        isExplicitSyncRequest: Bool
+    ) -> Bool {
+        isExplicitSyncRequest
+            && mayDrain(
+                completedOnboarding: completedOnboarding,
+                scenePhase: scenePhase,
+                confirmedPrimaryCurrency: confirmedPrimaryCurrency
+            )
     }
 
     nonisolated static func trigger(
@@ -198,6 +214,11 @@ private struct MainTabView: View {
     @Query private var reviewAlerts: [InboxAlert]
 
     init() {
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-tab-settings") {
+                _selectedTab = State(initialValue: .settings)
+            }
+        #endif
         let needsReviewTxRaw = ReviewState.needsReview.rawValue
         let needsReviewAlertRaw = AlertStatus.needsReview.rawValue
         _reviewTransactions = Query(
