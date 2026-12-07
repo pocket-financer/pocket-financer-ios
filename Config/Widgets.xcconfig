@@ -1,0 +1,20 @@
+PRODUCT_BUNDLE_IDENTIFIER = com.manisharadwad.pocketfinancer
+PRODUCT_NAME = PocketFinancerWidgets
+PRODUCT_MODULE_NAME = PocketFinancerWidgets
+SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+
+APPLICATION_EXTENSION_API_ONLY = YES
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = PocketFinancerWidgets/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = Pocket Financer
+SKIP_INSTALL = YES
+
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO
+
+// Optional, ignored per-developer signing overrides.
+// Target build settings append ".widgets" via $(inherited).widgets so local
+// bundle ID overrides automatically keep a matching child bundle identifier.
+#include? "Signing.local.xcconfig"

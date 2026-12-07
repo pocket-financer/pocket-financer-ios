@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		000000000000000000000060 /* PocketFinancerWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PocketFinancerWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		000000000000000000000051 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -21,12 +25,34 @@
 			remoteGlobalIDString = 000000000000000000000010;
 			remoteInfo = PocketFinancer;
 		};
+		000000000000000000000055 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000013;
+			remoteInfo = PocketFinancerWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		000000000000000000000049 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				000000000000000000000060 /* PocketFinancerWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		000000000000000000000020 /* Pocket Financer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Pocket Financer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000021 /* PocketFinancerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketFinancerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000022 /* PocketFinancerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketFinancerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000023 /* PocketFinancerWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PocketFinancerWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000070 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000071 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000072 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
@@ -34,11 +60,43 @@
 		000000000000000000000074 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000075 /* UnitTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UnitTests.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000076 /* UITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UITests.xcconfig; sourceTree = "<group>"; };
+		000000000000000000000077 /* Widgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Widgets.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		000000000000000000000034 /* Exceptions for "PocketFinancer" folder in "PocketFinancerWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Shared/SyncProgressActivityAttributes.swift,
+				Shared/Theme/DirectionBColors.swift,
+				Shared/Theme/DirectionBTypography.swift,
+				Shared/Theme/RamsCounterbalanceMark.swift,
+			);
+			target = 000000000000000000000013 /* PocketFinancerWidgets */;
+		};
+		000000000000000000000035 /* Exceptions for "PocketFinancer" folder in "PocketFinancer" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 000000000000000000000010 /* PocketFinancer */;
+		};
+		000000000000000000000036 /* Exceptions for "PocketFinancerWidgets" folder in "PocketFinancerWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 000000000000000000000013 /* PocketFinancerWidgets */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		000000000000000000000030 /* PocketFinancer */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				000000000000000000000034 /* Exceptions for "PocketFinancer" folder in "PocketFinancerWidgets" target */,
+				000000000000000000000035 /* Exceptions for "PocketFinancer" folder in "PocketFinancer" target */,
+			);
 			path = PocketFinancer;
 			sourceTree = "<group>";
 		};
@@ -50,6 +108,14 @@
 		000000000000000000000032 /* PocketFinancerUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = PocketFinancerUITests;
+			sourceTree = "<group>";
+		};
+		000000000000000000000033 /* PocketFinancerWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				000000000000000000000036 /* Exceptions for "PocketFinancerWidgets" folder in "PocketFinancerWidgets" target */,
+			);
+			path = PocketFinancerWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -76,6 +142,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000004B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -83,6 +156,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000030 /* PocketFinancer */,
+				000000000000000000000033 /* PocketFinancerWidgets */,
 				000000000000000000000031 /* PocketFinancerTests */,
 				000000000000000000000032 /* PocketFinancerUITests */,
 				000000000000000000000003 /* Config */,
@@ -100,6 +174,7 @@
 				000000000000000000000075 /* UnitTests.xcconfig */,
 				000000000000000000000076 /* UITests.xcconfig */,
 				000000000000000000000073 /* Version.xcconfig */,
+				000000000000000000000077 /* Widgets.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -110,6 +185,7 @@
 				000000000000000000000020 /* Pocket Financer.app */,
 				000000000000000000000021 /* PocketFinancerTests.xctest */,
 				000000000000000000000022 /* PocketFinancerUITests.xctest */,
+				000000000000000000000023 /* PocketFinancerWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,10 +200,12 @@
 				000000000000000000000040 /* Sources */,
 				000000000000000000000041 /* Frameworks */,
 				000000000000000000000042 /* Resources */,
+				000000000000000000000049 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				000000000000000000000056 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				000000000000000000000030 /* PocketFinancer */,
@@ -185,6 +263,28 @@
 			productReference = 000000000000000000000022 /* PocketFinancerUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		000000000000000000000013 /* PocketFinancerWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000084 /* Build configuration list for PBXNativeTarget "PocketFinancerWidgets" */;
+			buildPhases = (
+				00000000000000000000004A /* Sources */,
+				00000000000000000000004B /* Frameworks */,
+				00000000000000000000004C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000033 /* PocketFinancerWidgets */,
+			);
+			name = PocketFinancerWidgets;
+			packageProductDependencies = (
+			);
+			productName = PocketFinancerWidgets;
+			productReference = 000000000000000000000023 /* PocketFinancerWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -206,6 +306,9 @@
 						CreatedOnToolsVersion = 26.0.1;
 						TestTargetID = 000000000000000000000010;
 					};
+					000000000000000000000013 = {
+						CreatedOnToolsVersion = 26.0.1;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000083 /* Build configuration list for PBXProject "PocketFinancer" */;
@@ -225,6 +328,7 @@
 				000000000000000000000010 /* PocketFinancer */,
 				000000000000000000000011 /* PocketFinancerTests */,
 				000000000000000000000012 /* PocketFinancerUITests */,
+				000000000000000000000013 /* PocketFinancerWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -245,6 +349,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		000000000000000000000048 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000004C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -275,6 +386,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000004A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -287,6 +405,11 @@
 			isa = PBXTargetDependency;
 			target = 000000000000000000000010 /* PocketFinancer */;
 			targetProxy = 000000000000000000000052 /* PBXContainerItemProxy */;
+		};
+		000000000000000000000056 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000013 /* PocketFinancerWidgets */;
+			targetProxy = 000000000000000000000055 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -361,6 +484,28 @@
 			};
 			name = Release;
 		};
+		000000000000000000000098 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000077 /* Widgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).widgets";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Debug;
+		};
+		000000000000000000000099 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000077 /* Widgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).widgets";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -396,6 +541,15 @@
 			buildConfigurations = (
 				000000000000000000000096 /* Debug */,
 				000000000000000000000097 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000084 /* Build configuration list for PBXNativeTarget "PocketFinancerWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000098 /* Debug */,
+				000000000000000000000099 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
