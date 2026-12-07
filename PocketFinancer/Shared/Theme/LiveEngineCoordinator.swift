@@ -123,7 +123,7 @@ private nonisolated struct LiveEngineStageObserver: SmsProcessingObserver {
     }
 
     func didReceive(_ event: SmsProcessingObserverEvent) async {
-        await onEvent(event)
+        onEvent(event)
     }
 }
 

@@ -172,10 +172,12 @@ struct UnifiedGroundedEditorSheet: View {
 
             if case .review = entryPoint {
                 let reasonText = reviewReasonSummary
-                (Text("Why review: ")
+                let label = Text("Why review: ")
                     .fontWeight(.semibold)
                     .foregroundStyle(DirectionBColor.inkPrimary)
-                    + Text(reasonText).foregroundStyle(DirectionBColor.inkMuted))
+                let reason = Text(reasonText)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                Text("\(label)\(reason)")
                     .font(DirectionBFont.caption)
                     .fixedSize(horizontal: false, vertical: true)
 
