@@ -385,6 +385,7 @@ struct UnifiedGroundedEditorSheet: View {
                 background: DirectionBColor.surface,
                 borderColor: DirectionBColor.ruleStrong
             )
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("review-source-evidence")
 
             if let assignmentError = currentDraft.lastAssignmentError {
