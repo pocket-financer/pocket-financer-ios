@@ -32,17 +32,21 @@ struct AppRootView: View {
             LiveEngineInspectorSheet(liveEngine: liveEngine)
         }
         .onAppear {
-            startPendingNotificationLaunchSyncIfNeeded()
+            if scenePhase == .active {
+                handleSceneBecameActive()
+            } else {
+                syncCoordinator.handleSceneDidLeaveActive()
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active {
-                syncCoordinator.cancelForegroundSync(liveEngine: liveEngine)
+                syncCoordinator.handleSceneDidLeaveActive()
             }
             if newPhase == .background {
                 Task { await refreshDailyNotificationSchedule() }
             }
             if newPhase == .active {
-                startPendingNotificationLaunchSyncIfNeeded()
+                handleSceneBecameActive()
             }
         }
         .onChange(of: syncCoordinator.pendingNotificationLaunchSync) { _, isPending in
@@ -56,6 +60,15 @@ struct AppRootView: View {
         .onChange(of: primaryCurrency.confirmedCode) { _, _ in
             startPendingNotificationLaunchSyncIfNeeded()
         }
+    }
+
+    private func handleSceneBecameActive() {
+        syncCoordinator.handleSceneDidBecomeActive(
+            context: modelContext,
+            liveEngine: liveEngine,
+            completedOnboarding: completedOnboarding,
+            confirmedPrimaryCurrency: primaryCurrency.confirmedCode
+        )
     }
 
     private func startPendingNotificationLaunchSyncIfNeeded() {
