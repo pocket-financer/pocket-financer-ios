@@ -120,7 +120,7 @@ struct SmsOperationSnapshotFactory {
             }
         #endif
         #if canImport(FoundationModels)
-            if case .available = SystemLanguageModel.default.availability {
+            if case .available = FoundationSmsExtractor.makeSystemLanguageModel().availability {
                 return true
             }
         #endif

@@ -2,19 +2,30 @@ import Foundation
 
 /// Runs prefilter -> structural advice -> flat guided SLM -> validation -> duplicate gate -> persistence.
 actor SmsProcessingCoordinator {
+    static let defaultRateLimitBackoffSchedule: [Duration] = [
+        .seconds(2),
+        .seconds(5),
+    ]
+
     private let store: SmsProcessingStore
     private let extractor: any FoundationSmsExtracting
     private let analyzer = StructuralSmsAnalyzer()
     private let accountResolver: @MainActor @Sendable (String?) throws -> SmsAccountResolution
+    private let rateLimitBackoffSchedule: [Duration]
+    private let sleep: @Sendable (Duration) async throws -> Void
 
     init(
         store: SmsProcessingStore,
         extractor: any FoundationSmsExtracting,
-        accountResolver: @escaping @MainActor @Sendable (String?) throws -> SmsAccountResolution
+        accountResolver: @escaping @MainActor @Sendable (String?) throws -> SmsAccountResolution,
+        rateLimitBackoffSchedule: [Duration] = SmsProcessingCoordinator.defaultRateLimitBackoffSchedule,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.store = store
         self.extractor = extractor
         self.accountResolver = accountResolver
+        self.rateLimitBackoffSchedule = rateLimitBackoffSchedule
+        self.sleep = sleep
     }
 
     func process(
@@ -142,8 +153,9 @@ actor SmsProcessingCoordinator {
             let startedAt = Date.now
             let response: DirectSelectorResponse
             do {
-                // Exactly one invocation. Invalid output is never retried automatically.
-                response = try await extractor.extract(requestJSON: request)
+                // Invalid output is never retried automatically; only transient Apple FM
+                // rate-limiting uses bounded backoff before failing into Review.
+                response = try await invokeExtractorWithRateLimitBackoff(request: request)
             } catch TransactionParserError.cancelled {
                 activeClaim = nil
                 let receipt = try await store.stop(operationID: operation.operationID)
@@ -343,6 +355,23 @@ actor SmsProcessingCoordinator {
                 source: latestSourceBody,
                 reasons: ["operation_interrupted"]
             )
+        }
+    }
+
+    private func invokeExtractorWithRateLimitBackoff(
+        request: String
+    ) async throws -> DirectSelectorResponse {
+        var attempt = 0
+        while true {
+            do {
+                return try await extractor.extract(requestJSON: request)
+            } catch TransactionParserError.rateLimited where attempt < rateLimitBackoffSchedule.count {
+                let delay = rateLimitBackoffSchedule[attempt]
+                attempt += 1
+                try Task.checkCancellation()
+                try await sleep(delay)
+                try Task.checkCancellation()
+            }
         }
     }
 

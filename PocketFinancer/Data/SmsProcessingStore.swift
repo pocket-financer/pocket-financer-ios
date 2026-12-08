@@ -503,6 +503,31 @@ actor SmsProcessingStore {
         return reviewIDs
     }
 
+    /// Tombstones pre-existing empty or whitespace-only pending alerts so they cannot
+    /// remain stuck in `.pending` indefinitely.
+    @discardableResult
+    func cleanUpEmptyPendingAlerts(now: Date = .now) throws -> Int {
+        let pendingStatus = AlertStatus.pending.rawValue
+        let pendingAlerts = try modelContext.fetch(
+            FetchDescriptor<InboxAlert>(
+                predicate: #Predicate { $0.statusRawValue == pendingStatus }
+            )
+        )
+        var cleaned = 0
+        for alert in pendingAlerts
+        where alert.rawBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            alert.eraseSensitiveEvidence(now: now)
+            alert.status = .rejected
+            alert.rejectionCode = "tombstoned_excluded"
+            alert.lastErrorCode = "prefilter_empty"
+            cleaned += 1
+        }
+        if cleaned > 0 {
+            try saveOrRollback()
+        }
+        return cleaned
+    }
+
     func resolveReview(_ command: ReviewCommand, now: Date = .now) throws -> ReviewReceipt {
         let actionID = command.actionID
         if let replay = try modelContext.fetch(

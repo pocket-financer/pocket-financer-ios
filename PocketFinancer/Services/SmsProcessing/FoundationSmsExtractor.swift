@@ -262,12 +262,21 @@ nonisolated enum SmsFlatExtractionProjector {
     /// Guided Apple Foundation Models extractor transport; host validates the projected output.
     nonisolated struct FoundationSmsExtractor: FoundationSmsExtracting {
         static let runtimeProfileJSON = SmsFlatExtractionProjector.runtimeProfileJSON
+        static let systemModelAPIDescription =
+            "SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)"
+
+        static func makeSystemLanguageModel() -> SystemLanguageModel {
+            SystemLanguageModel(
+                useCase: .general,
+                guardrails: .permissiveContentTransformations
+            )
+        }
 
         private let model: SystemLanguageModel
         private let processingLocale: Locale
 
         init(
-            model: SystemLanguageModel = .default,
+            model: SystemLanguageModel = FoundationSmsExtractor.makeSystemLanguageModel(),
             processingLocale: Locale = ModelDiagnostics.modelProcessingLocale
         ) {
             self.model = model
@@ -355,6 +364,8 @@ nonisolated enum SmsFlatExtractionProjector {
 #else
     nonisolated struct FoundationSmsExtractor: FoundationSmsExtracting {
         static let runtimeProfileJSON = SmsFlatExtractionProjector.runtimeProfileJSON
+        static let systemModelAPIDescription =
+            "SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)"
 
         static func projectFlatExtraction(_ flat: FlatSmsExtraction) throws -> String {
             try SmsFlatExtractionProjector.projectFlatExtraction(flat)

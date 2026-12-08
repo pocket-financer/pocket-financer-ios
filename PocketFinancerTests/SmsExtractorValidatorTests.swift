@@ -719,7 +719,8 @@ final class SmsExtractorValidatorTests: XCTestCase {
         )
         XCTAssertEqual(overlapping, try UnicodeScalarSpan(source: "aaaa", startScalar: 2, endScalar: 4, text: "aa"))
 
-        // Case sensitivity and hallucinated/empty evidence rejection.
+        // Case-insensitive matching resolves in relaxed mode (returning verbatim source slice)
+        // while remaining rejected in strict mode; whitespace-only/empty/hallucinated are rejected.
         let wrongCaseRaw = try SmsProcessingJSON.canonical(
             Self.postedModelOutput(
                 amountValue: "1250.00",
@@ -730,12 +731,43 @@ final class SmsExtractorValidatorTests: XCTestCase {
                 accountSpan: Self.scalarSpan(start: 35, end: 41, text: "XX1234")
             )
         )
+        let relaxedCaseResult = try validator.validate(
+            rawOutput: wrongCaseRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(
+            relaxedCaseResult.transaction?.amountSpan,
+            try UnicodeScalarSpan(source: source, startScalar: 9, endScalar: 21, text: "INR 1,250.00")
+        )
         XCTAssertThrowsError(
-            try validator.validate(rawOutput: wrongCaseRaw, source: source, primaryCurrency: "INR")
+            try validator.validate(
+                rawOutput: wrongCaseRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
         ) { error in
             XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
         }
 
+        for badText in ["", "   \n\t ", "INR 9,999.00"] {
+            let badTextRaw = try SmsProcessingJSON.canonical(
+                Self.postedModelOutput(
+                    amountValue: "1250.00",
+                    amountSpan: Self.scalarSpan(start: 0, end: 0, text: badText),
+                    directionValue: "debit",
+                    directionSpan: Self.scalarSpan(start: 22, end: 29, text: "debited"),
+                    accountReference: "XX1234",
+                    accountSpan: Self.scalarSpan(start: 35, end: 41, text: "XX1234")
+                )
+            )
+            XCTAssertThrowsError(
+                try validator.validate(rawOutput: badTextRaw, source: source, primaryCurrency: "INR")
+            ) { error in
+                XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+            }
+        }
         let emptyTextRaw = try SmsProcessingJSON.canonical(
             Self.postedModelOutput(
                 amountValue: "1250.00",
@@ -746,11 +778,6 @@ final class SmsExtractorValidatorTests: XCTestCase {
                 accountSpan: Self.scalarSpan(start: 35, end: 41, text: "XX1234")
             )
         )
-        XCTAssertThrowsError(
-            try validator.validate(rawOutput: emptyTextRaw, source: source, primaryCurrency: "INR")
-        ) { error in
-            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
-        }
         XCTAssertThrowsError(
             try validator.validate(
                 rawOutput: emptyTextRaw,
@@ -791,6 +818,411 @@ final class SmsExtractorValidatorTests: XCTestCase {
                 strictSpanCoordinates: true
             ).isEmpty
         )
+    }
+
+    func testFlexibleWhitespaceAndCasefoldSpanResolutionAndMultiScalarGuard() throws {
+        let validator = SmsExtractorValidator()
+        let source = "\u{1F4B3} Alert:  INR\n  1,250.00\twas   DEBITED\nfrom   A/c   *4321   at   Cafe\n  Mart."
+        let flexRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "1250.00",
+                amountSpan: Self.scalarSpan(start: 0, end: 0, text: "inr 1,250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 0, text: "  was debited  "),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 0, end: 0, text: "a/c *4321"),
+                counterpartyValue: "Cafe Mart",
+                counterpartySpan: Self.scalarSpan(start: 0, end: 0, text: "cafe mart")
+            )
+        )
+        let result = try validator.validate(rawOutput: flexRaw, source: source, primaryCurrency: "INR")
+        let tx = try XCTUnwrap(result.transaction)
+        XCTAssertEqual(tx.amountSpan.text, "INR\n  1,250.00")
+        XCTAssertEqual(tx.directionSpan.text, "was   DEBITED")
+        XCTAssertEqual(tx.accountSpan.text, "A/c   *4321")
+        XCTAssertEqual(tx.counterpartySpan?.text, "Cafe\n  Mart")
+        XCTAssertEqual(tx.counterparty, "cafe mart")
+        XCTAssertEqual(
+            String(source.unicodeScalars[try tx.amountSpan.stringRange(in: source)]),
+            "INR\n  1,250.00"
+        )
+
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: flexRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceOutOfBounds)
+        }
+
+        // Target longer than source because of extra whitespace still resolves flexibly.
+        let padded = try UnicodeScalarSpan(
+            source: "was debited",
+            startScalar: 0,
+            endScalar: 0,
+            text: "   was    debited   ",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(
+            padded,
+            try UnicodeScalarSpan(source: "was debited", startScalar: 0, endScalar: 11, text: "was debited")
+        )
+
+        // Multi-scalar casefold split guard: "ß" folds to "ss", so full word matches,
+        // while partial splits inside "ß" are rejected.
+        let strasse = "Straße"
+        let fullStrasse = try UnicodeScalarSpan(
+            source: strasse,
+            startScalar: 0,
+            endScalar: 0,
+            text: "strasse",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(
+            fullStrasse,
+            try UnicodeScalarSpan(source: strasse, startScalar: 0, endScalar: 6, text: "Straße")
+        )
+        XCTAssertThrowsError(
+            try UnicodeScalarSpan(
+                source: strasse,
+                startScalar: 0,
+                endScalar: 0,
+                text: "stras",
+                strictCoordinates: false
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+        XCTAssertThrowsError(
+            try UnicodeScalarSpan(
+                source: strasse,
+                startScalar: 0,
+                endScalar: 0,
+                text: "se",
+                strictCoordinates: false
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceMismatch)
+        }
+
+        // Repeated flexible occurrences tie-break nearest to startScalar, then smaller start.
+        let repeatedFlex = "CAFE  ONE then cafe\tone"
+        let nearestSecond = try UnicodeScalarSpan(
+            source: repeatedFlex,
+            startScalar: 14,
+            endScalar: 20,
+            text: "Cafe One",
+            strictCoordinates: false
+        )
+        XCTAssertEqual(nearestSecond.startScalar, 15)
+        XCTAssertEqual(nearestSecond.endScalar, 23)
+        XCTAssertEqual(nearestSecond.text, "cafe\tone")
+    }
+
+    func testAccountGroundingReconciliationNonStrictVsStrict() throws {
+        let validator = SmsExtractorValidator()
+        let source = "Sent Rs.250.00\nFrom SYNTH Bank A/C *4321\nTo ACME CORP"
+
+        // Case 1: evidence.text omits digits ("SYNTH Bank A/C") while reference has "*4321".
+        let omitsDigitsRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 20, end: 34, text: "SYNTH Bank A/C")
+            )
+        )
+        let reconciled = try validator.validate(
+            rawOutput: omitsDigitsRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(reconciled.transaction?.accountReference, "4321")
+        XCTAssertEqual(reconciled.transaction?.accountSpan.text, "*4321")
+        XCTAssertEqual(reconciled.transaction?.accountSpan.startScalar, 35)
+        XCTAssertEqual(reconciled.transaction?.accountSpan.endScalar, 40)
+
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: omitsDigitsRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .accountInvalid)
+        }
+
+        // Case 2: evidence.text is empty "" while reference is grounded in source.
+        let emptyEvRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 0, end: 0, text: "")
+            )
+        )
+        let reconciledEmpty = try validator.validate(
+            rawOutput: emptyEvRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(reconciledEmpty.transaction?.accountSpan.text, "*4321")
+
+        // Case 3: evidence.text is not verbatim in source and has no digits, while reference is in source.
+        let nonVerbatimBankOnlyRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 0, end: 0, text: "SYNTH A/C")
+            )
+        )
+        let reconciledNonVerbatim = try validator.validate(
+            rawOutput: nonVerbatimBankOnlyRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(reconciledNonVerbatim.transaction?.accountSpan.text, "*4321")
+
+        // Case 4: evidence.text already has DIFFERENT digits -> NEVER overridden.
+        let twoAccountSource = "Sent Rs.250.00 from *8888 to *4321."
+        let differentDigitsRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 20, end: 25, text: "*8888")
+            )
+        )
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: differentDigitsRaw,
+                source: twoAccountSource,
+                primaryCurrency: "INR"
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .accountInvalid)
+        }
+
+        // Case 5: evidence.text omits digits and reference is hallucinated -> fails accountInvalid
+        // and collectGroundedFields keeps groundedOnly.
+        let hallucinatedRefRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*9999",
+                accountSpan: Self.scalarSpan(start: 20, end: 34, text: "SYNTH Bank A/C")
+            )
+        )
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: hallucinatedRefRaw,
+                source: source,
+                primaryCurrency: "INR"
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .accountInvalid)
+        }
+        let hallucinatedFields = validator.collectGroundedFields(
+            rawOutput: hallucinatedRefRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        let hallucinatedAccount = hallucinatedFields.first { $0.field == .account }
+        XCTAssertEqual(hallucinatedAccount?.validationState, .groundedOnly)
+        XCTAssertEqual(hallucinatedAccount?.sourceSpan.text, "SYNTH Bank A/C")
+
+        // Case 6: collectGroundedFields reconciles valid account when another field fails.
+        let partialOmitsRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 15, end: 19, text: "From"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 20, end: 34, text: "SYNTH Bank A/C")
+            )
+        )
+        let partialFields = validator.collectGroundedFields(
+            rawOutput: partialOmitsRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        let partialAccount = partialFields.first { $0.field == .account }
+        XCTAssertEqual(partialAccount?.validationState, .valid)
+        XCTAssertEqual(partialAccount?.normalizedAccount, "4321")
+        XCTAssertEqual(partialAccount?.sourceSpan.text, "*4321")
+    }
+
+    func testCounterpartyGroundingReconciliationNonStrictVsStrict() throws {
+        let validator = SmsExtractorValidator()
+        let source = "Sent Rs.250.00\nFrom SYNTH Bank A/C *4321\nTo ACME  CORP\nOn 28/11/26\nRef 998877"
+
+        // Case 1: counterparty.value non-empty while evidence.text has extra trailing context.
+        let trailingRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "acme corp",
+                counterpartySpan: Self.scalarSpan(start: 44, end: 70, text: "ACME  CORP\nOn 28/11/26\nRef")
+            )
+        )
+        let tightened = try validator.validate(
+            rawOutput: trailingRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(tightened.transaction?.counterparty, "acme corp")
+        XCTAssertEqual(tightened.transaction?.counterpartySpan?.startScalar, 44)
+        XCTAssertEqual(tightened.transaction?.counterpartySpan?.endScalar, 54)
+        XCTAssertEqual(tightened.transaction?.counterpartySpan?.text, "ACME  CORP")
+
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: trailingRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
+        }
+
+        // Case 2: non-verbatim evidence.text containing value reconciles to source span.
+        let nonVerbatimCpRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "acme corp",
+                counterpartySpan: Self.scalarSpan(start: 0, end: 0, text: "Merchant: ACME CORP")
+            )
+        )
+        let nonVerbatimCp = try validator.validate(
+            rawOutput: nonVerbatimCpRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(nonVerbatimCp.transaction?.counterparty, "acme corp")
+        XCTAssertEqual(nonVerbatimCp.transaction?.counterpartySpan?.text, "ACME  CORP")
+
+        // Case 3: counterparty.value is "" with non-empty evidence.text -> absent in non-strict,
+        // rejected in strict.
+        let emptyValueRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "",
+                counterpartySpan: Self.scalarSpan(start: 55, end: 66, text: "On 28/11/26")
+            )
+        )
+        let absentResult = try validator.validate(
+            rawOutput: emptyValueRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertNil(absentResult.transaction?.counterparty)
+        XCTAssertNil(absentResult.transaction?.counterpartySpan)
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: emptyValueRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
+        }
+
+        // Case 4: counterparty.value does not match inside evidence.text -> rejected.
+        let mismatchCpRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 0, end: 4, text: "Sent"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "OTHER SHOP",
+                counterpartySpan: Self.scalarSpan(start: 44, end: 66, text: "ACME  CORP\nOn 28/11/26")
+            )
+        )
+        XCTAssertThrowsError(
+            try validator.validate(
+                rawOutput: mismatchCpRaw,
+                source: source,
+                primaryCurrency: "INR"
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
+        }
+
+        // Case 5: collectGroundedFields preserves tightened span and omits empty-value counterparty.
+        let partialTrailingRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 15, end: 19, text: "From"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "acme corp",
+                counterpartySpan: Self.scalarSpan(start: 44, end: 70, text: "ACME  CORP\nOn 28/11/26\nRef")
+            )
+        )
+        let partialTrailingFields = validator.collectGroundedFields(
+            rawOutput: partialTrailingRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        let partialCp = partialTrailingFields.first { $0.field == .counterparty }
+        XCTAssertEqual(partialCp?.validationState, .valid)
+        XCTAssertEqual(partialCp?.normalizedCounterparty, "acme corp")
+        XCTAssertEqual(partialCp?.sourceSpan.text, "ACME  CORP")
+
+        let partialEmptyRaw = try SmsProcessingJSON.canonical(
+            Self.postedModelOutput(
+                amountValue: "250.00",
+                amountSpan: Self.scalarSpan(start: 5, end: 14, text: "Rs.250.00"),
+                directionValue: "debit",
+                directionSpan: Self.scalarSpan(start: 15, end: 19, text: "From"),
+                accountReference: "*4321",
+                accountSpan: Self.scalarSpan(start: 35, end: 40, text: "*4321"),
+                counterpartyValue: "",
+                counterpartySpan: Self.scalarSpan(start: 55, end: 66, text: "On 28/11/26")
+            )
+        )
+        let partialEmptyFields = validator.collectGroundedFields(
+            rawOutput: partialEmptyRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertEqual(Set(partialEmptyFields.map(\.field)), [.amount, .direction, .account])
     }
 
     private static func scalarSpan(start: Int, end: Int, text: String) -> [String: Any] {

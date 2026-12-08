@@ -351,7 +351,8 @@ final class SmsProcessingCoordinatorTests: XCTestCase {
             let coordinator = SmsProcessingCoordinator(
                 store: SmsProcessingStore(modelContainer: database.container),
                 extractor: testCase.extractor,
-                accountResolver: testCase.resolver
+                accountResolver: testCase.resolver,
+                sleep: { _ in }
             )
             let outcome = await coordinator.process(
                 source: AdmittedMessageRef(
@@ -759,5 +760,212 @@ final class SmsProcessingCoordinatorTests: XCTestCase {
         XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.amount]?.normalizedAmount?.minorUnits, 50_000)
         XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.account]?.normalizedAccount, "1234")
         XCTAssertEqual(partialDetails.retainedEvidence.slmFields[.direction]?.validationState, .groundedOnly)
+    }
+
+    func testRateLimitedBackoffRetriesRecoverExhaustAndRespectCancellation() async throws {
+        XCTAssertEqual(
+            SmsProcessingCoordinator.defaultRateLimitBackoffSchedule,
+            [.seconds(2), .seconds(5)]
+        )
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+        let account = Account(
+            name: "HDFC Savings",
+            bank: "HDFC Bank",
+            kind: .account,
+            suffix: "1234",
+            now: TestFixtures.receivedAt
+        )
+        context.insert(account)
+        let body = "INR 500.00 debited from a/c XX1234 at Demo Store."
+        let validOutput = try TestFixtures.strictPostedOutput(
+            for: body,
+            amountText: "INR 500.00",
+            amountValue: "500.00",
+            directionText: "debited",
+            accountReference: "XX1234",
+            accountText: "XX1234",
+            counterpartyText: "Demo Store"
+        )
+
+        // 1. Two transient rate limits followed by success recover and persist cleanly.
+        let recoverAlert = TestFixtures.makeAlert(body: body, receivedAt: TestFixtures.receivedAt)
+        context.insert(recoverAlert)
+        try context.save()
+        let recoverExtractor = SequencedSmsExtractor(outcomes: [
+            .failure(TransactionParserError.rateLimited),
+            .failure(TransactionParserError.rateLimited),
+            .success(validOutput),
+        ])
+        let sleepRecorder = SleepDurationRecorder()
+        let recoverCoordinator = SmsProcessingCoordinator(
+            store: SmsProcessingStore(modelContainer: database.container),
+            extractor: recoverExtractor,
+            accountResolver: { _ in .unique(accountID: account.id) },
+            sleep: { delay in
+                await sleepRecorder.record(delay)
+            }
+        )
+        let recoverOutcome = await recoverCoordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: recoverAlert.id,
+                admissionReceiptID: recoverAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: try TestFixtures.makeSnapshot(context: context, alert: recoverAlert)
+        )
+        guard case .persisted = recoverOutcome else {
+            return XCTFail("Expected recovery after transient rate limits, got \(recoverOutcome)")
+        }
+        let recoverCalls = await recoverExtractor.callCount
+        XCTAssertEqual(recoverCalls, 3)
+        let recordedDelays = await sleepRecorder.delays
+        XCTAssertEqual(recordedDelays, [.seconds(2), .seconds(5)])
+
+        // 2. Persistent rate limits stop after exhausting the bounded schedule and route to Review.
+        let exhaustAlert = TestFixtures.makeAlert(
+            body: body,
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(600)
+        )
+        context.insert(exhaustAlert)
+        try context.save()
+        let exhaustExtractor = SequencedSmsExtractor(outcomes: [
+            .failure(TransactionParserError.rateLimited),
+            .failure(TransactionParserError.rateLimited),
+            .failure(TransactionParserError.rateLimited),
+        ])
+        let exhaustSleeps = SleepDurationRecorder()
+        let exhaustCoordinator = SmsProcessingCoordinator(
+            store: SmsProcessingStore(modelContainer: database.container),
+            extractor: exhaustExtractor,
+            accountResolver: { _ in .unique(accountID: account.id) },
+            sleep: { delay in
+                await exhaustSleeps.record(delay)
+            }
+        )
+        let exhaustOutcome = await exhaustCoordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: exhaustAlert.id,
+                admissionReceiptID: exhaustAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: try TestFixtures.makeSnapshot(context: context, alert: exhaustAlert)
+        )
+        guard case .retainedForReview(_, _, let exhaustReasons) = exhaustOutcome else {
+            return XCTFail("Expected review after exhausted rate limits, got \(exhaustOutcome)")
+        }
+        XCTAssertEqual(exhaustReasons, ["model_rate_limited"])
+        let exhaustCalls = await exhaustExtractor.callCount
+        XCTAssertEqual(exhaustCalls, 3)
+        let exhaustDelays = await exhaustSleeps.delays
+        XCTAssertEqual(exhaustDelays, [.seconds(2), .seconds(5)])
+
+        // 3. Non-rate-limit errors are never retried.
+        let guardrailAlert = TestFixtures.makeAlert(
+            body: body,
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(1_200)
+        )
+        context.insert(guardrailAlert)
+        try context.save()
+        let guardrailExtractor = SequencedSmsExtractor(outcomes: [
+            .failure(TransactionParserError.guardrailViolation),
+            .success(validOutput),
+        ])
+        let guardrailSleeps = SleepDurationRecorder()
+        let guardrailCoordinator = SmsProcessingCoordinator(
+            store: SmsProcessingStore(modelContainer: database.container),
+            extractor: guardrailExtractor,
+            accountResolver: { _ in .unique(accountID: account.id) },
+            sleep: { delay in
+                await guardrailSleeps.record(delay)
+            }
+        )
+        let guardrailOutcome = await guardrailCoordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: guardrailAlert.id,
+                admissionReceiptID: guardrailAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: try TestFixtures.makeSnapshot(context: context, alert: guardrailAlert)
+        )
+        guard case .retainedForReview(_, _, let guardrailReasons) = guardrailOutcome else {
+            return XCTFail("Expected review on guardrail violation, got \(guardrailOutcome)")
+        }
+        XCTAssertEqual(guardrailReasons, ["model_guardrail_violation"])
+        let guardrailCalls = await guardrailExtractor.callCount
+        XCTAssertEqual(guardrailCalls, 1)
+        let guardrailDelays = await guardrailSleeps.delays
+        XCTAssertTrue(guardrailDelays.isEmpty)
+
+        // 4. Cancellation during backoff stops cleanly without another attempt.
+        let cancelAlert = TestFixtures.makeAlert(
+            body: body,
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(1_800)
+        )
+        context.insert(cancelAlert)
+        try context.save()
+        let cancelExtractor = SequencedSmsExtractor(outcomes: [
+            .failure(TransactionParserError.rateLimited),
+            .success(validOutput),
+        ])
+        let cancelCoordinator = SmsProcessingCoordinator(
+            store: SmsProcessingStore(modelContainer: database.container),
+            extractor: cancelExtractor,
+            accountResolver: { _ in .unique(accountID: account.id) },
+            sleep: { _ in
+                throw CancellationError()
+            }
+        )
+        let cancelOutcome = await cancelCoordinator.process(
+            source: AdmittedMessageRef(
+                sourceID: cancelAlert.id,
+                admissionReceiptID: cancelAlert.id,
+                sourceDigest: CanonicalJSON.sha256(body)
+            ),
+            operation: try TestFixtures.makeSnapshot(context: context, alert: cancelAlert)
+        )
+        guard case .stopped(_, _, let cancelReason) = cancelOutcome else {
+            return XCTFail("Expected stopped outcome on backoff cancellation, got \(cancelOutcome)")
+        }
+        XCTAssertEqual(cancelReason, "operation_interrupted")
+        let cancelCalls = await cancelExtractor.callCount
+        XCTAssertEqual(cancelCalls, 1)
+    }
+}
+
+private actor SequencedSmsExtractor: FoundationSmsExtracting {
+    private var outcomes: [Result<String, Error>]
+    private(set) var callCount = 0
+
+    init(outcomes: [Result<String, Error>]) {
+        self.outcomes = outcomes
+    }
+
+    func extract(requestJSON: String) async throws -> DirectSelectorResponse {
+        callCount += 1
+        let next =
+            outcomes.isEmpty
+            ? Result<String, Error>.failure(TransactionParserError.generationFailed)
+            : outcomes.removeFirst()
+        switch next {
+        case .success(let rawOutput):
+            return DirectSelectorResponse(
+                rawOutput: rawOutput,
+                runtimeProfileJSON: SmsFlatExtractionProjector.runtimeProfileJSON,
+                requestJSON: requestJSON,
+                completion: "complete"
+            )
+        case .failure(let error):
+            throw error
+        }
+    }
+}
+
+private actor SleepDurationRecorder {
+    private(set) var delays: [Duration] = []
+
+    func record(_ delay: Duration) {
+        delays.append(delay)
     }
 }

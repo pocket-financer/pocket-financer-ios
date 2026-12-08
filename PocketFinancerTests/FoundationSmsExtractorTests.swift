@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 import XCTest
 
 @testable import PocketFinancer
@@ -42,6 +43,21 @@ final class FoundationSmsExtractorTests: XCTestCase {
 
         XCTAssertTrue(instructions.contains("pocketfinancer.apple-fm-extractor-prompt/1"))
         XCTAssertTrue(instructions.contains(#""posted""#))
+    }
+
+    func testSystemLanguageModelUsesPermissiveContentTransformationsGuardrails() {
+        XCTAssertEqual(
+            FoundationSmsExtractor.systemModelAPIDescription,
+            "SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)"
+        )
+        #if canImport(FoundationModels)
+            let configuredModel = FoundationSmsExtractor.makeSystemLanguageModel()
+            let extractor = FoundationSmsExtractor(model: configuredModel)
+            XCTAssertEqual(
+                type(of: extractor).runtimeProfileJSON,
+                SmsFlatExtractionProjector.runtimeProfileJSON
+            )
+        #endif
     }
 
     func testNonPostedProjectionProducesCanonicalDocumentOrFailsClosedOnExtraFields() throws {
@@ -143,9 +159,14 @@ final class FoundationSmsExtractorTests: XCTestCase {
         XCTAssertNil(validatedNull.transaction?.counterparty)
     }
 
-    func testPartialCounterpartyFailsValidatorAsCounterpartyInvalid() throws {
+    func testPartialCounterpartyStrictFailureAndNonStrictEmptyValueReconciliation() throws {
         let source = "INR 500.00 debited from XX0000."
-        func projected(counterpartyStart: Int, counterpartyEnd: Int) throws -> String {
+        func projected(
+            counterpartyValue: String = "",
+            counterpartyStart: Int,
+            counterpartyEnd: Int,
+            counterpartyText: String = "XX0000"
+        ) throws -> String {
             try FoundationSmsExtractor.projectFlatExtraction(
                 FlatSmsExtraction(
                     decision: "posted",
@@ -162,18 +183,34 @@ final class FoundationSmsExtractorTests: XCTestCase {
                     accountStart: 24,
                     accountEnd: 30,
                     accountText: "XX0000",
-                    counterpartyValue: "",
+                    counterpartyValue: counterpartyValue,
                     counterpartyStart: counterpartyStart,
                     counterpartyEnd: counterpartyEnd,
-                    counterpartyText: "XX0000"
+                    counterpartyText: counterpartyText
                 )
             )
         }
 
-        let outOfBoundsRaw = try projected(counterpartyStart: 0, counterpartyEnd: 0)
+        let emptyValueOutOfBoundsRaw = try projected(counterpartyStart: 0, counterpartyEnd: 0)
         XCTAssertThrowsError(
             try SmsExtractorValidator().validate(
-                rawOutput: outOfBoundsRaw,
+                rawOutput: emptyValueOutOfBoundsRaw,
+                source: source,
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
+        }
+
+        let nonEmptyOutOfBoundsRaw = try projected(
+            counterpartyValue: "XX0000",
+            counterpartyStart: 0,
+            counterpartyEnd: 0
+        )
+        XCTAssertThrowsError(
+            try SmsExtractorValidator().validate(
+                rawOutput: nonEmptyOutOfBoundsRaw,
                 source: source,
                 primaryCurrency: "INR",
                 strictSpanCoordinates: true
@@ -182,23 +219,22 @@ final class FoundationSmsExtractorTests: XCTestCase {
             XCTAssertEqual(error as? SmsExtractorValidationError, .evidenceOutOfBounds)
         }
 
-        // With default relaxed coordinate checking, the span resolves and fails later on empty value.
-        XCTAssertThrowsError(
-            try SmsExtractorValidator().validate(
-                rawOutput: outOfBoundsRaw,
-                source: source,
-                primaryCurrency: "INR"
-            )
-        ) { error in
-            XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)
-        }
+        // With default non-strict reconciliation, empty counterparty.value is treated as absent.
+        let reconciled = try SmsExtractorValidator().validate(
+            rawOutput: emptyValueOutOfBoundsRaw,
+            source: source,
+            primaryCurrency: "INR"
+        )
+        XCTAssertNil(reconciled.transaction?.counterparty)
+        XCTAssertNil(reconciled.transaction?.counterpartySpan)
 
-        let invalidValueRaw = try projected(counterpartyStart: 24, counterpartyEnd: 30)
+        let strictInvalidValueRaw = try projected(counterpartyStart: 24, counterpartyEnd: 30)
         XCTAssertThrowsError(
             try SmsExtractorValidator().validate(
-                rawOutput: invalidValueRaw,
+                rawOutput: strictInvalidValueRaw,
                 source: source,
-                primaryCurrency: "INR"
+                primaryCurrency: "INR",
+                strictSpanCoordinates: true
             )
         ) { error in
             XCTAssertEqual(error as? SmsExtractorValidationError, .counterpartyInvalid)

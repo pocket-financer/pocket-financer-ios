@@ -65,7 +65,7 @@ enum ModelDiagnostics {
         processingLocale: Locale = ModelDiagnostics.modelProcessingLocale,
         formattingLocale: Locale = .current
     ) -> ModelDiagnostic {
-        let model = SystemLanguageModel.default
+        let model = FoundationSmsExtractor.makeSystemLanguageModel()
         let localeWasSupported = model.supportsLocale(processingLocale)
         return makeDiagnostic(
             availability: availabilityState(model.availability),

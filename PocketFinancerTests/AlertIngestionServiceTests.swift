@@ -1196,12 +1196,18 @@ final class AlertIngestionServiceTests: XCTestCase {
             .needsReview,
             .rejected,
             .duplicate,
+            .ignoredEmpty,
         ]
         for disposition in dispositions {
             let dialog = IngestionReceipt(alertID: UUID(), disposition: disposition).safeDialog
             XCTAssertFalse(dialog.isEmpty, disposition.rawValue)
             XCTAssertFalse(dialog.contains("Rs.500"))
         }
+        XCTAssertEqual(
+            IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty).safeDialog,
+            "Ignored empty alert message."
+        )
+        XCTAssertNil(DailySyncNotificationManager.instantOutcomePayload(for: .ignoredEmpty))
     }
 
     func testStrictSpanCoordinatesSettingSnapshotsAdmissionAndRetryModes() async throws {
@@ -1448,6 +1454,133 @@ final class AlertIngestionServiceTests: XCTestCase {
         XCTAssertEqual(manualAlert.rejectionCode, "tombstoned_excluded")
         XCTAssertEqual(manualAlert.lastErrorCode, "prefilter_otp_verification")
         XCTAssertTrue(manualAlert.rawBody.isEmpty)
+    }
+
+    func testEmptyAndWhitespaceBodiesAreIgnoredBeforeInsertionAcrossShortcutAndServicePaths() async throws {
+        let restoreCurrency = TestFixtures.usePrimaryCurrency("INR")
+        defer { restoreCurrency() }
+
+        let suiteName = "PocketFinancerTests.EmptyBody.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: AppPreferenceKey.completedOnboarding)
+        PrimaryCurrencySettings.confirm("INR", in: defaults)
+
+        let emptyInputs = ["", "   ", "\n\t  \r\n"]
+        let modes: [AlertProcessingMode] = [.instant, .dailyPrompt, .manual]
+        for mode in modes {
+            AlertProcessingSettings.setMode(mode, in: defaults)
+            let client = RecordingNotificationCenterClient()
+            var databaseOpened = false
+            for body in emptyInputs {
+                let receipt = try await ImportTransactionAlertIntent.execute(
+                    body: body,
+                    sender: "SYNTH-EMPTY",
+                    receivedAt: TestFixtures.receivedAt,
+                    sourceApplication: "Messages",
+                    defaults: defaults,
+                    openDatabase: {
+                        databaseOpened = true
+                        return try TestFixtures.makeInMemoryDatabase()
+                    },
+                    notificationClient: client
+                )
+                XCTAssertEqual(receipt.disposition, .ignoredEmpty, "\(mode.rawValue)")
+                XCTAssertEqual(receipt.safeDialog, "Ignored empty alert message.")
+            }
+            XCTAssertFalse(databaseOpened, mode.rawValue)
+            XCTAssertTrue(client.addedRequests.isEmpty, mode.rawValue)
+        }
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+        let service = AlertIngestionService(
+            context: context,
+            smsExtractor: GroundedIngestionExtractor(),
+            extractorEligibilityOverride: true
+        )
+        for body in emptyInputs {
+            let enqueued = try service.enqueue(
+                body: body,
+                sender: "SYNTH-EMPTY",
+                receivedAt: TestFixtures.receivedAt,
+                sourceApplication: "Messages",
+                origin: .shortcut,
+                discardPrefilterExcluded: false
+            )
+            XCTAssertEqual(enqueued.disposition, .ignoredEmpty)
+            let ingested = try await service.ingest(
+                body: body,
+                sender: "SYNTH-EMPTY",
+                receivedAt: TestFixtures.receivedAt,
+                sourceApplication: "Messages",
+                origin: .manual
+            )
+            XCTAssertEqual(ingested.disposition, .ignoredEmpty)
+        }
+        XCTAssertTrue(try context.fetch(FetchDescriptor<InboxAlert>()).isEmpty)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<SmsSourceMetadataEvent>()).isEmpty)
+        XCTAssertEqual(AlertIngestionService.pendingAlertCount(in: context), 0)
+    }
+
+    func testPreExistingEmptyPendingAlertsAreCleanedUpDuringStorePreparationAndQueueDrain() async throws {
+        let restoreCurrency = TestFixtures.usePrimaryCurrency("INR")
+        defer { restoreCurrency() }
+
+        let database = try TestFixtures.makeInMemoryDatabase()
+        let context = database.container.mainContext
+
+        let emptyAlert = TestFixtures.makeAlert(body: "", sender: "SYNTH-EMPTY")
+        let whitespaceAlert = TestFixtures.makeAlert(body: "  \n\t ", sender: "SYNTH-WS")
+        let validAlert = TestFixtures.makeAlert(
+            body: TestFixtures.validBody,
+            sender: "SYNTH-BANK",
+            receivedAt: TestFixtures.receivedAt.addingTimeInterval(60)
+        )
+        context.insert(emptyAlert)
+        context.insert(whitespaceAlert)
+        context.insert(validAlert)
+        try context.save()
+
+        try await database.prepareForProcessing()
+
+        let afterPrepare = ModelContext(database.container)
+        let fetchedAfterPrepare = try afterPrepare.fetch(FetchDescriptor<InboxAlert>())
+        let cleanedEmpty = try XCTUnwrap(fetchedAfterPrepare.first { $0.id == emptyAlert.id })
+        let cleanedWhitespace = try XCTUnwrap(fetchedAfterPrepare.first { $0.id == whitespaceAlert.id })
+        let untouchedValid = try XCTUnwrap(fetchedAfterPrepare.first { $0.id == validAlert.id })
+
+        for cleaned in [cleanedEmpty, cleanedWhitespace] {
+            XCTAssertEqual(cleaned.status, .rejected)
+            XCTAssertEqual(cleaned.rejectionCode, "tombstoned_excluded")
+            XCTAssertEqual(cleaned.lastErrorCode, "prefilter_empty")
+            XCTAssertTrue(cleaned.rawBody.isEmpty)
+            XCTAssertTrue(cleaned.sender.isEmpty)
+        }
+        XCTAssertEqual(untouchedValid.status, .pending)
+        XCTAssertEqual(untouchedValid.rawBody, TestFixtures.validBody)
+
+        // Queue drain also cleans up any pre-existing empty pending alert inserted directly.
+        let secondEmpty = TestFixtures.makeAlert(body: "", sender: "SYNTH-STUCK")
+        afterPrepare.insert(secondEmpty)
+        try afterPrepare.save()
+
+        let service = AlertIngestionService(
+            context: afterPrepare,
+            smsExtractor: GroundedIngestionExtractor(),
+            extractorEligibilityOverride: true
+        )
+        let summary = await service.processPendingBatch(limit: 8)
+        XCTAssertEqual(summary.processed, 1)
+        XCTAssertEqual(summary.remaining, 0)
+        XCTAssertEqual(secondEmpty.status, .rejected)
+        XCTAssertEqual(secondEmpty.rejectionCode, "tombstoned_excluded")
+        XCTAssertEqual(secondEmpty.lastErrorCode, "prefilter_empty")
+        XCTAssertEqual(
+            LocalDataService(context: afterPrepare).diagnostics().pending,
+            0
+        )
     }
 
     private func enqueueAdmissionFixture(
