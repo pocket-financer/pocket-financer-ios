@@ -80,6 +80,9 @@ struct ImportTransactionAlertIntent: AppIntent {
         },
         notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient()
     ) async throws -> IngestionReceipt {
+        if AlertIngestionService.isEmptyBody(body) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
+        }
         let settings = AlertProcessingSettings.snapshot(in: defaults)
         let completedOnboarding = defaults.bool(forKey: AppPreferenceKey.completedOnboarding)
         let isCurrencyConfirmed = PrimaryCurrencySettings.snapshot(in: defaults).isConfirmed

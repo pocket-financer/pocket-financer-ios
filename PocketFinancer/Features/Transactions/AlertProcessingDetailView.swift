@@ -396,7 +396,7 @@ struct AlertProcessingDetailView: View {
                 DisclosureGroup("Current model runtime") {
                     VStack(alignment: .leading, spacing: 8) {
                         TraceValue("Pipeline", SmsContractAssets.releaseID)
-                        TraceValue("System model API", "SystemLanguageModel.default")
+                        TraceValue("System model API", FoundationSmsExtractor.systemModelAPIDescription)
                         if let diagnostic = modelDiagnostic {
                             TraceValue("Availability", diagnostic.title)
                             TraceValue(

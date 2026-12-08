@@ -144,18 +144,22 @@ struct StructuralSmsAnalyzer: Sendable {
         let accountPatterns: [(String, String)] = [
             (
                 "bank_account",
-                #"\b(?:a/?c|acct|account)\s*(?:no\.?\s*)?(?:ending\s*(?:in|with)?\s*)?(?<identifier>(?:[xX*•-]{2,}\s*)?\d{3,8})\b"#
+                #"\b(?:a/?c|acct|account)\s*(?:no\.?\s*)?(?:ending\s*(?:in|with)?\s*)?(?<identifier>(?:[xX*•-]+\s*)?\d{3,8})\b"#
             ),
             (
                 "card",
-                #"\b(?:credit\s+|debit\s+)?card\s*(?:ending\s*(?:in|with)?\s*)?(?<identifier>(?:[xX*•-]{2,}\s*)?\d{3,8})\b"#
+                #"\b(?:credit\s+|debit\s+)?card\s*(?:ending\s*(?:in|with)?\s*)?(?<identifier>(?:[xX*•-]+\s*)?\d{3,8})\b"#
             ),
             ("vpa", #"\b(?<identifier>[A-Z0-9._-]{2,}@[A-Z][A-Z0-9.-]{1,})\b"#),
         ]
+        var nonVpaAccountSpans: [(start: Int, end: Int)] = []
         for (accountType, pattern) in accountPatterns {
             for (evidence, identifier) in namedMatches(
                 pattern, group: "identifier", structuralView
             ) {
+                if accountType == "bank_account" || accountType == "card" {
+                    nonVpaAccountSpans.append((start: evidence.startCharacter, end: evidence.endCharacter))
+                }
                 candidates.append(
                     candidate(
                         .account, evidence,
@@ -164,19 +168,81 @@ struct StructuralSmsAnalyzer: Sendable {
                     ))
             }
         }
-        for match in structuralView.matches(
-            #"\b(?:at|to|from|by)\s+(?<name>[A-Z0-9](?:[A-Z0-9&._@/-]*[A-Z0-9&_@/-])?(?:\s+[A-Z0-9](?:[A-Z0-9&._@/-]*[A-Z0-9&_@/-])?){0,4})"#,
-        ) {
-            let stopWords = Set(["your", "the", "a", "an", "account", "card", "bank"])
-            guard let normalizedName = match.normalizedGroup("name"),
-                !normalizedName.split(whereSeparator: \Character.isWhitespace).allSatisfy({
-                    stopWords.contains(String($0))
-                }),
-                let name = match.evidence(group: "name")
+        let counterpartyToken = #"[A-Z0-9](?:[A-Z0-9&._@*/-]*[A-Z0-9&_@*/-])?"#
+        let counterpartyPattern =
+            #"\b(?:at|to|from|by)\s+(?<name>"#
+            + counterpartyToken
+            + #"(?:\s+(?!(?:at|to|from|by)\s)"#
+            + counterpartyToken
+            + #"){0,4})"#
+        let counterpartyStopMarker = try! NSRegularExpression(
+            pattern:
+                #"(?:\s|^)(?:"#
+                + #"on\s+(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{2}-\d{2}|"#
+                + #"\d{1,2}[-\s](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:[-\s]\d{2,4})?)\b|"#
+                + #"(?:ref(?:\s*(?:no\.?|id|#))?|rrn)\b|"#
+                + #"by\s+upi\b)"#,
+            options: [.caseInsensitive]
+        )
+        let stopWords: Set<String> = ["your", "the", "a", "an", "account", "card", "bank", "a/c", "acct"]
+        let bankAccountGapCharacters: Set<Unicode.Scalar> = [" ", ",", ":", "-"]
+        let sourceScalars = Array(source.unicodeScalars)
+        for match in structuralView.matches(counterpartyPattern) {
+            guard let wholeEvidence = match.evidence(),
+                let nameEvidence = match.evidence(group: "name")
+            else { continue }
+            let start = nameEvidence.startCharacter
+            var rawSpan = nameEvidence.text
+            if let newlineIndex = rawSpan.unicodeScalars.firstIndex(where: { $0 == "\r" || $0 == "\n" }) {
+                rawSpan = String(rawSpan.unicodeScalars[..<newlineIndex])
+            }
+            let stopRange = NSRange(rawSpan.startIndex..., in: rawSpan)
+            if let stopMatch = counterpartyStopMarker.firstMatch(in: rawSpan, range: stopRange),
+                let swiftRange = Range(stopMatch.range, in: rawSpan)
+            {
+                rawSpan = String(rawSpan[..<swiftRange.lowerBound])
+            }
+            var trimmedScalars = rawSpan.unicodeScalars[...]
+            while let last = trimmedScalars.last, last.properties.isWhitespace {
+                trimmedScalars = trimmedScalars.dropLast()
+            }
+            rawSpan = String(trimmedScalars)
+            let end = start + rawSpan.unicodeScalars.count
+            guard end > start else { continue }
+            let words = SmsExtractorNormalizer.frozenCaseFold(
+                rawSpan.precomposedStringWithCompatibilityMapping
+            ).split(whereSeparator: \.isWhitespace).map(String.init)
+            guard !words.isEmpty, !words.allSatisfy({ stopWords.contains($0) }) else { continue }
+            let trimmedRawFolded = SmsExtractorNormalizer.frozenCaseFold(
+                rawSpan.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            let prefixText = String(
+                String.UnicodeScalarView(sourceScalars[wholeEvidence.startCharacter..<start])
+            )
+            let prefixFolded = SmsExtractorNormalizer.frozenCaseFold(
+                prefixText.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            if trimmedRawFolded == "upi" && prefixFolded == "by" {
+                continue
+            }
+            if nonVpaAccountSpans.contains(where: { start < $0.end && end > $0.start }) {
+                continue
+            }
+            if words.last == "bank",
+                nonVpaAccountSpans.contains(where: { accSpan in
+                    accSpan.start >= end
+                        && sourceScalars[end..<accSpan.start].allSatisfy {
+                            bankAccountGapCharacters.contains($0)
+                        }
+                })
+            {
+                continue
+            }
+            guard let trimmedEvidence = scalarEvidence(source: source, startScalar: start, endScalar: end)
             else { continue }
             candidates.append(
                 candidate(
-                    .counterparty, name, ["surface": name.text], analysisID, clauses
+                    .counterparty, trimmedEvidence, ["surface": rawSpan], analysisID, clauses
                 ))
         }
         candidates.append(absence(.account, analysisID))
@@ -221,6 +287,37 @@ struct StructuralSmsAnalyzer: Sendable {
             sourceTimestampProvenance: sourceTimestampProvenance,
             unicodeDatabaseVersion: "14.0.0",
             clauseAnnotations: annotations
+        )
+    }
+
+    private nonisolated func scalarEvidence(
+        source: String,
+        startScalar: Int,
+        endScalar: Int
+    ) -> SmsEvidenceSpan? {
+        let scalars = source.unicodeScalars
+        guard
+            startScalar >= 0,
+            endScalar > startScalar,
+            let lower = scalars.index(
+                scalars.startIndex,
+                offsetBy: startScalar,
+                limitedBy: scalars.endIndex
+            ),
+            let upper = scalars.index(
+                scalars.startIndex,
+                offsetBy: endScalar,
+                limitedBy: scalars.endIndex
+            )
+        else { return nil }
+        let startUTF8 = source.utf8.distance(from: source.utf8.startIndex, to: lower)
+        let endUTF8 = source.utf8.distance(from: source.utf8.startIndex, to: upper)
+        return SmsEvidenceSpan(
+            startCharacter: startScalar,
+            endCharacter: endScalar,
+            startUTF8: startUTF8,
+            endUTF8: endUTF8,
+            text: String(scalars[lower..<upper])
         )
     }
 

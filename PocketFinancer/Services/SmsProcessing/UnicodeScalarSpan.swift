@@ -83,38 +83,117 @@ nonisolated struct UnicodeScalarSpan: Codable, Equatable, Hashable, Sendable {
         }
 
         let sourceScalars = Array(scalars)
-        guard targetScalars.count <= sourceScalars.count else {
-            throw SmsExtractorValidationError.evidenceMismatch
-        }
-        var occurrences: [Int] = []
-        let lastPossibleStart = sourceScalars.count - targetScalars.count
-        var index = 0
-        while index <= lastPossibleStart {
-            if sourceScalars[index..<(index + targetScalars.count)].elementsEqual(targetScalars) {
-                occurrences.append(index)
+        if targetScalars.count <= sourceScalars.count {
+            var occurrences: [Int] = []
+            let lastPossibleStart = sourceScalars.count - targetScalars.count
+            var index = 0
+            while index <= lastPossibleStart {
+                if sourceScalars[index..<(index + targetScalars.count)].elementsEqual(targetScalars) {
+                    occurrences.append(index)
+                }
+                index += 1
             }
-            index += 1
+            if !occurrences.isEmpty {
+                let chosenStart: Int
+                if occurrences.count == 1 || startScalar < 0 {
+                    chosenStart = occurrences[0]
+                } else {
+                    chosenStart =
+                        occurrences.min { lhs, rhs in
+                            let lhsDistance = abs(lhs - startScalar)
+                            let rhsDistance = abs(rhs - startScalar)
+                            if lhsDistance != rhsDistance {
+                                return lhsDistance < rhsDistance
+                            }
+                            return lhs < rhs
+                        } ?? occurrences[0]
+                }
+                self.startScalar = chosenStart
+                self.endScalar = chosenStart + targetScalars.count
+                self.text = text
+                return
+            }
         }
-        guard !occurrences.isEmpty else {
+
+        let flexOccurrences = Self.findFlexibleOccurrences(in: source, matching: text)
+        guard !flexOccurrences.isEmpty else {
             throw SmsExtractorValidationError.evidenceMismatch
         }
-        let chosenStart: Int
-        if occurrences.count == 1 || startScalar < 0 {
-            chosenStart = occurrences[0]
+        let chosen: (start: Int, end: Int)
+        if flexOccurrences.count == 1 || startScalar < 0 {
+            chosen = flexOccurrences[0]
         } else {
-            chosenStart =
-                occurrences.min { lhs, rhs in
-                    let lhsDistance = abs(lhs - startScalar)
-                    let rhsDistance = abs(rhs - startScalar)
+            chosen =
+                flexOccurrences.min { lhs, rhs in
+                    let lhsDistance = abs(lhs.start - startScalar)
+                    let rhsDistance = abs(rhs.start - startScalar)
                     if lhsDistance != rhsDistance {
                         return lhsDistance < rhsDistance
                     }
-                    return lhs < rhs
-                } ?? occurrences[0]
+                    if lhs.start != rhs.start {
+                        return lhs.start < rhs.start
+                    }
+                    return lhs.end < rhs.end
+                } ?? flexOccurrences[0]
         }
-        self.startScalar = chosenStart
-        self.endScalar = chosenStart + targetScalars.count
-        self.text = text
+        self.startScalar = chosen.start
+        self.endScalar = chosen.end
+        self.text = String(String.UnicodeScalarView(sourceScalars[chosen.start..<chosen.end]))
+    }
+
+    static func findFlexibleOccurrences(
+        in source: String,
+        matching text: String
+    ) -> [(start: Int, end: Int)] {
+        let collapsedTarget = collapseWhitespaceAndCasefoldWithMap(text).collapsed
+        guard !collapsedTarget.isEmpty else { return [] }
+        let (collapsedSource, spanMap) = collapseWhitespaceAndCasefoldWithMap(source)
+        let targetLen = collapsedTarget.count
+        let sourceLen = collapsedSource.count
+        guard targetLen <= sourceLen else { return [] }
+        let lastPossibleStart = sourceLen - targetLen
+        var occurrences: [(start: Int, end: Int)] = []
+        var found = 0
+        while found <= lastPossibleStart {
+            if collapsedSource[found..<(found + targetLen)].elementsEqual(collapsedTarget) {
+                let matchEnd = found + targetLen
+                let splitsScalar =
+                    (found > 0 && spanMap[found] == spanMap[found - 1])
+                    || (matchEnd < sourceLen && spanMap[matchEnd - 1] == spanMap[matchEnd])
+                if !splitsScalar {
+                    occurrences.append((start: spanMap[found].start, end: spanMap[matchEnd - 1].end))
+                }
+            }
+            found += 1
+        }
+        return occurrences
+    }
+
+    private static func collapseWhitespaceAndCasefoldWithMap(
+        _ source: String
+    ) -> (collapsed: [Unicode.Scalar], spanMap: [(start: Int, end: Int)]) {
+        var collapsed: [Unicode.Scalar] = []
+        var spanMap: [(start: Int, end: Int)] = []
+        var pendingWhitespaceStart: Int?
+        for (index, scalar) in source.unicodeScalars.enumerated() {
+            if scalar.properties.isWhitespace {
+                if !collapsed.isEmpty && pendingWhitespaceStart == nil {
+                    pendingWhitespaceStart = index
+                }
+                continue
+            }
+            if let wsStart = pendingWhitespaceStart {
+                collapsed.append(Unicode.Scalar(32))
+                spanMap.append((start: wsStart, end: index))
+                pendingWhitespaceStart = nil
+            }
+            let folded = SmsExtractorNormalizer.frozenCaseFold(String(scalar))
+            for foldedScalar in folded.unicodeScalars {
+                collapsed.append(foldedScalar)
+                spanMap.append((start: index, end: index + 1))
+            }
+        }
+        return (collapsed, spanMap)
     }
 
     init?(source: String, nsRange: NSRange) {

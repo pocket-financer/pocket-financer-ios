@@ -10,6 +10,7 @@ enum IngestionDisposition: String, Sendable {
     case needsReview
     case rejected
     case duplicate
+    case ignoredEmpty = "ignored_empty"
 }
 
 struct IngestionReceipt: Equatable, Sendable {
@@ -32,6 +33,8 @@ struct IngestionReceipt: Equatable, Sendable {
             "Alert checked locally. No transaction was added."
         case .duplicate:
             "A similar alert was saved for duplicate review. Its original evidence was preserved."
+        case .ignoredEmpty:
+            "Ignored empty alert message."
         }
     }
 }
@@ -158,6 +161,10 @@ final class AlertIngestionService {
         self.liveObserver = liveObserver
     }
 
+    nonisolated static func isEmptyBody(_ body: String) -> Bool {
+        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func enqueueLive(
         body: String,
         sender: String?,
@@ -169,6 +176,9 @@ final class AlertIngestionService {
             try await AppDatabase.openShared()
         }
     ) async throws -> IngestionReceipt {
+        if isEmptyBody(body) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
+        }
         let database: AppDatabase
         do {
             database = try await openDatabase()
@@ -199,6 +209,9 @@ final class AlertIngestionService {
             try await AppDatabase.openShared()
         }
     ) async throws -> IngestionReceipt {
+        if isEmptyBody(body) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
+        }
         let database: AppDatabase
         do {
             database = try await openDatabase()
@@ -244,6 +257,9 @@ final class AlertIngestionService {
         origin: AlertOrigin,
         discardPrefilterExcluded: Bool = false
     ) throws -> IngestionReceipt {
+        if Self.isEmptyBody(body) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
+        }
         let resolvedSender = sender ?? ""
         let resolvedDate = receivedAt ?? .now
         guard
@@ -350,7 +366,14 @@ final class AlertIngestionService {
             throw AlertIngestionError.persistenceFailed
         }
         guard let alert = try findAlert(id: alertID) else { throw AlertIngestionError.alertNotFound }
-        guard !alert.rawBody.isEmpty else {
+        guard !Self.isEmptyBody(alert.rawBody) else {
+            if alert.status == .pending {
+                alert.eraseSensitiveEvidence()
+                alert.status = .rejected
+                alert.rejectionCode = "tombstoned_excluded"
+                alert.lastErrorCode = "prefilter_empty"
+                try? save()
+            }
             return IngestionReceipt(alertID: alert.id, disposition: .rejected)
         }
         do {
@@ -372,11 +395,37 @@ final class AlertIngestionService {
         await processPendingBatch(limit: limit, includeNeedsReview: includeNeedsReview).processed
     }
 
+    /// Tombstones pre-existing empty or whitespace-only pending alerts so they do not
+    /// remain stuck in `.pending` after upgrading or manual empty Shortcut invocations.
+    @discardableResult
+    func cleanUpEmptyPendingAlerts(now: Date = .now) -> Int {
+        let pendingStatus = AlertStatus.pending.rawValue
+        let descriptor = FetchDescriptor<InboxAlert>(
+            predicate: #Predicate { alert in
+                alert.statusRawValue == pendingStatus
+            }
+        )
+        guard let pendingAlerts = try? context.fetch(descriptor) else { return 0 }
+        var cleaned = 0
+        for alert in pendingAlerts where Self.isEmptyBody(alert.rawBody) {
+            alert.eraseSensitiveEvidence(now: now)
+            alert.status = .rejected
+            alert.rejectionCode = "tombstoned_excluded"
+            alert.lastErrorCode = "prefilter_empty"
+            cleaned += 1
+        }
+        if cleaned > 0 {
+            try? save()
+        }
+        return cleaned
+    }
+
     func processPendingBatch(
         limit: Int = 8,
         includeNeedsReview: Bool = false,
         shouldContinue: @MainActor () -> Bool = { true }
     ) async -> PendingProcessingSummary {
+        _ = cleanUpEmptyPendingAlerts()
         guard limit > 0 else {
             return PendingProcessingSummary(
                 processed: 0,
@@ -467,7 +516,7 @@ final class AlertIngestionService {
                     case .duplicate:
                         processed += 1
                         duplicates += 1
-                    case .queued, .alreadyProcessing, .processingIncomplete:
+                    case .queued, .alreadyProcessing, .processingIncomplete, .ignoredEmpty:
                         break
                     }
                 }

@@ -218,12 +218,9 @@ nonisolated struct SmsExtractorValidator {
         source: String,
         strictSpanCoordinates: Bool
     ) -> SmsReviewPartialField? {
-        guard let value = raw as? [String: Any],
-            Set(value.keys) == Set(["reference", "evidence"]),
-            let declared = value["reference"] as? String,
-            !declared.isEmpty,
-            let span = try? evidence(
-                value["evidence"],
+        guard
+            let (declared, span) = try? resolveAccountField(
+                raw,
                 source: source,
                 strictSpanCoordinates: strictSpanCoordinates
             )
@@ -252,13 +249,9 @@ nonisolated struct SmsExtractorValidator {
         source: String,
         strictSpanCoordinates: Bool
     ) -> SmsReviewPartialField? {
-        guard let raw, !(raw is NSNull) else { return nil }
-        guard let value = raw as? [String: Any],
-            Set(value.keys) == Set(["value", "evidence"]),
-            let declared = value["value"] as? String,
-            !declared.isEmpty,
-            let span = try? evidence(
-                value["evidence"],
+        guard
+            let (declared, span) = try? resolveCounterpartyField(
+                raw,
                 source: source,
                 strictSpanCoordinates: strictSpanCoordinates
             )
@@ -408,12 +401,8 @@ nonisolated struct SmsExtractorValidator {
         source: String,
         strictSpanCoordinates: Bool
     ) throws -> (value: String, span: UnicodeScalarSpan) {
-        guard let value = raw as? [String: Any],
-            Set(value.keys) == Set(["reference", "evidence"]),
-            let declared = value["reference"] as? String
-        else { throw SmsExtractorValidationError.accountInvalid }
-        let span = try evidence(
-            value["evidence"],
+        let (declared, span) = try resolveAccountField(
+            raw,
             source: source,
             strictSpanCoordinates: strictSpanCoordinates
         )
@@ -428,20 +417,203 @@ nonisolated struct SmsExtractorValidator {
         source: String,
         strictSpanCoordinates: Bool
     ) throws -> (value: String?, span: UnicodeScalarSpan?) {
-        guard let raw, !(raw is NSNull) else { return (nil, nil) }
-        guard let value = raw as? [String: Any],
-            Set(value.keys) == Set(["value", "evidence"]),
-            let declared = value["value"] as? String
-        else { throw SmsExtractorValidationError.counterpartyInvalid }
-        let span = try evidence(
-            value["evidence"],
-            source: source,
-            strictSpanCoordinates: strictSpanCoordinates
-        )
+        guard
+            let (declared, span) = try resolveCounterpartyField(
+                raw,
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
+        else { return (nil, nil) }
         guard let normalized = SmsExtractorNormalizer.normalizeCounterparty(span.text),
             SmsExtractorNormalizer.normalizeCounterparty(declared) == normalized
         else { throw SmsExtractorValidationError.counterpartyInvalid }
         return (normalized, span)
+    }
+
+    private func reconcileAccountSpan(
+        accountReference: String,
+        startScalar: Int,
+        endScalar: Int,
+        source: String
+    ) -> UnicodeScalarSpan? {
+        guard let normalizedReference = SmsExtractorNormalizer.normalizeAccount(accountReference) else {
+            return nil
+        }
+        guard
+            let reconciled = try? UnicodeScalarSpan(
+                source: source,
+                startScalar: startScalar,
+                endScalar: endScalar,
+                text: accountReference,
+                strictCoordinates: false
+            )
+        else { return nil }
+        guard SmsExtractorNormalizer.normalizeAccount(reconciled.text) == normalizedReference else {
+            return nil
+        }
+        return reconciled
+    }
+
+    private func resolveAccountField(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) throws -> (declared: String, span: UnicodeScalarSpan) {
+        guard let value = raw as? [String: Any],
+            Set(value.keys) == Set(["reference", "evidence"]),
+            let declared = value["reference"] as? String,
+            !declared.isEmpty
+        else { throw SmsExtractorValidationError.accountInvalid }
+        if strictSpanCoordinates {
+            let span = try evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: true
+            )
+            return (declared, span)
+        }
+        let parsed = try validateEvidenceShape(value["evidence"])
+        if parsed.text.isEmpty {
+            if let reconciled = reconcileAccountSpan(
+                accountReference: declared,
+                startScalar: parsed.start,
+                endScalar: parsed.end,
+                source: source
+            ) {
+                return (declared, reconciled)
+            }
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        let span: UnicodeScalarSpan
+        do {
+            span = try UnicodeScalarSpan(
+                source: source,
+                startScalar: parsed.start,
+                endScalar: parsed.end,
+                text: parsed.text,
+                strictCoordinates: false
+            )
+        } catch SmsExtractorValidationError.evidenceMismatch {
+            if SmsExtractorNormalizer.normalizeAccount(parsed.text) == nil,
+                let reconciled = reconcileAccountSpan(
+                    accountReference: declared,
+                    startScalar: parsed.start,
+                    endScalar: parsed.end,
+                    source: source
+                )
+            {
+                return (declared, reconciled)
+            }
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        if SmsExtractorNormalizer.normalizeAccount(span.text) == nil,
+            let reconciled = reconcileAccountSpan(
+                accountReference: declared,
+                startScalar: parsed.start,
+                endScalar: parsed.end,
+                source: source
+            )
+        {
+            return (declared, reconciled)
+        }
+        return (declared, span)
+    }
+
+    private func resolveCounterpartyField(
+        _ raw: Any?,
+        source: String,
+        strictSpanCoordinates: Bool
+    ) throws -> (declared: String, span: UnicodeScalarSpan)? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        guard let value = raw as? [String: Any],
+            Set(value.keys) == Set(["value", "evidence"]),
+            let declared = value["value"] as? String
+        else { throw SmsExtractorValidationError.counterpartyInvalid }
+        if strictSpanCoordinates {
+            guard !declared.isEmpty else {
+                throw SmsExtractorValidationError.counterpartyInvalid
+            }
+            let span = try evidence(
+                value["evidence"],
+                source: source,
+                strictSpanCoordinates: true
+            )
+            return (declared, span)
+        }
+        let parsed = try validateEvidenceShape(value["evidence"])
+        if declared.isEmpty {
+            return nil
+        }
+        let normalizedDeclared = SmsExtractorNormalizer.normalizeCounterparty(declared)
+        if parsed.text.isEmpty {
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        let span: UnicodeScalarSpan
+        do {
+            span = try UnicodeScalarSpan(
+                source: source,
+                startScalar: parsed.start,
+                endScalar: parsed.end,
+                text: parsed.text,
+                strictCoordinates: false
+            )
+        } catch SmsExtractorValidationError.evidenceMismatch {
+            if normalizedDeclared != nil,
+                !UnicodeScalarSpan.findFlexibleOccurrences(
+                    in: parsed.text,
+                    matching: declared
+                ).isEmpty
+            {
+                let reconciled = try UnicodeScalarSpan(
+                    source: source,
+                    startScalar: parsed.start,
+                    endScalar: parsed.end,
+                    text: declared,
+                    strictCoordinates: false
+                )
+                return (declared, reconciled)
+            }
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        let normalizedSpan = SmsExtractorNormalizer.normalizeCounterparty(span.text)
+        if let normalizedSpan, normalizedDeclared == normalizedSpan {
+            return (declared, span)
+        }
+        if normalizedDeclared != nil,
+            let firstMatch = UnicodeScalarSpan.findFlexibleOccurrences(
+                in: span.text,
+                matching: declared
+            ).first
+        {
+            let tightStart = span.startScalar + firstMatch.start
+            let tightEnd = span.startScalar + firstMatch.end
+            let sourceScalars = Array(source.unicodeScalars)
+            let tightText = String(String.UnicodeScalarView(sourceScalars[tightStart..<tightEnd]))
+            let tightenedSpan = try UnicodeScalarSpan(
+                source: source,
+                startScalar: tightStart,
+                endScalar: tightEnd,
+                text: tightText,
+                strictCoordinates: true
+            )
+            return (declared, tightenedSpan)
+        }
+        return (declared, span)
+    }
+
+    private func validateEvidenceShape(
+        _ raw: Any?
+    ) throws -> (start: Int, end: Int, text: String) {
+        guard let object = raw as? [String: Any],
+            Set(object.keys) == Set(["start_scalar", "end_scalar", "text"])
+        else { throw SmsExtractorValidationError.evidenceInvalid }
+        guard let start = exactInteger(object["start_scalar"]),
+            let end = exactInteger(object["end_scalar"])
+        else { throw SmsExtractorValidationError.evidenceOutOfBounds }
+        guard let text = object["text"] as? String else {
+            throw SmsExtractorValidationError.evidenceMismatch
+        }
+        return (start, end, text)
     }
 
     private func evidence(
@@ -449,17 +621,12 @@ nonisolated struct SmsExtractorValidator {
         source: String,
         strictSpanCoordinates: Bool
     ) throws -> UnicodeScalarSpan {
-        guard let object = raw as? [String: Any],
-            Set(object.keys) == Set(["start_scalar", "end_scalar", "text"]),
-            let start = exactInteger(object["start_scalar"]),
-            let end = exactInteger(object["end_scalar"]),
-            let text = object["text"] as? String
-        else { throw SmsExtractorValidationError.evidenceInvalid }
+        let parsed = try validateEvidenceShape(raw)
         return try UnicodeScalarSpan(
             source: source,
-            startScalar: start,
-            endScalar: end,
-            text: text,
+            startScalar: parsed.start,
+            endScalar: parsed.end,
+            text: parsed.text,
             strictCoordinates: strictSpanCoordinates
         )
     }

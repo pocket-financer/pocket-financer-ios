@@ -253,5 +253,6 @@ final class AppDatabase {
         let store = SmsProcessingStore.shared(for: container)
         try await store.backfillLegacyTransactions()
         try await store.recoverExpiredOperations()
+        try await store.cleanUpEmptyPendingAlerts()
     }
 }

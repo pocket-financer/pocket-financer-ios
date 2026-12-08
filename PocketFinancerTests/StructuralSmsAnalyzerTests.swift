@@ -125,6 +125,70 @@ final class StructuralSmsAnalyzerTests: XCTestCase {
         XCTAssertTrue(hintsFromStruct.contains { $0.kind == "account" && $0.sourceSpan?.text == "a/c XX1234" })
     }
 
+    func testAnalyzerSingleMaskAccountsCleanCounterpartiesAndAsteriskMerchants() throws {
+        // Single-mask-char account references (A/C *4321, A/c X5678) match as account candidates,
+        // bank+account phrases are not emitted as counterparty candidates, and trailing newlines/
+        // dates/Ref markers are stripped from counterparty spans.
+        let upiSMS = """
+            Sent Rs.150.00
+            From SYNTH Bank A/C *4321
+            To ACME CORP
+            On 28/11/26
+            Ref 998877
+            """
+        let (upiAnalysis, _) = try analyze(upiSMS)
+        let upiAccounts = upiAnalysis.candidates.filter { $0.kind == .account && !$0.explicitlyAbsent }
+        XCTAssertEqual(
+            upiAccounts.map(\.value),
+            [["account_type": "bank_account", "identifier": "*4321"]]
+        )
+        XCTAssertEqual(upiAccounts.first?.evidence?.text, "A/C *4321")
+
+        let upiCounterparties = upiAnalysis.candidates.filter {
+            $0.kind == .counterparty && !$0.explicitlyAbsent
+        }
+        XCTAssertEqual(upiCounterparties.map(\.value), [["surface": "ACME CORP"]])
+        XCTAssertEqual(upiCounterparties.first?.evidence?.text, "ACME CORP")
+
+        // Single-line date clauses (YYYY-MM-DD, DD-Mon-YY), RRN, and "by UPI" stop counterparty cleanly.
+        let rrnSMS = "A/c X5678 credited with Rs. 110.00 from JOHN DOE RRN 1234567890 on 28-Nov-26"
+        let (rrnAnalysis, _) = try analyze(rrnSMS)
+        let rrnAccounts = rrnAnalysis.candidates.filter { $0.kind == .account && !$0.explicitlyAbsent }
+        XCTAssertEqual(
+            rrnAccounts.map(\.value),
+            [["account_type": "bank_account", "identifier": "X5678"]]
+        )
+        let rrnCounterparties = rrnAnalysis.candidates.filter {
+            $0.kind == .counterparty && !$0.explicitlyAbsent
+        }
+        XCTAssertEqual(rrnCounterparties.map(\.value), [["surface": "JOHN DOE"]])
+
+        let byUpiSMS = "Rs. 500.00 debited from Card x4321 to DEMO MART by UPI on 2026-11-28 Ref 445566"
+        let (byUpiAnalysis, _) = try analyze(byUpiSMS)
+        let byUpiAccounts = byUpiAnalysis.candidates.filter { $0.kind == .account && !$0.explicitlyAbsent }
+        XCTAssertEqual(
+            byUpiAccounts.map(\.value),
+            [["account_type": "card", "identifier": "x4321"]]
+        )
+        let byUpiCounterparties = byUpiAnalysis.candidates.filter {
+            $0.kind == .counterparty && !$0.explicitlyAbsent
+        }
+        XCTAssertEqual(byUpiCounterparties.map(\.value), [["surface": "DEMO MART"]])
+
+        // Asterisk inside merchant names like PAY*MERCHANT FOOD is preserved.
+        let starSMS = "Txn Rs.250.00 On Card \u{2022}4321 At PAY*MERCHANT FOOD on 28/11/26"
+        let (starAnalysis, _) = try analyze(starSMS)
+        let starAccounts = starAnalysis.candidates.filter { $0.kind == .account && !$0.explicitlyAbsent }
+        XCTAssertEqual(
+            starAccounts.map(\.value),
+            [["account_type": "card", "identifier": "\u{2022}4321"]]
+        )
+        let starCounterparties = starAnalysis.candidates.filter {
+            $0.kind == .counterparty && !$0.explicitlyAbsent
+        }
+        XCTAssertEqual(starCounterparties.map(\.value), [["surface": "PAY*MERCHANT FOOD"]])
+    }
+
     private func analyze(_ body: String) throws -> (SmsAnalysis, SmsOperationSnapshot) {
         let database = try TestFixtures.makeInMemoryDatabase()
         let context = database.container.mainContext
