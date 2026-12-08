@@ -2,6 +2,24 @@
 
 All notable changes to Pocket Financer for iOS will be recorded here by Release Please.
 
+## [0.3.0](https://github.com/pocket-financer/pocket-financer-ios/compare/v0.2.0...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* add 3-mode alert processing, daily sync prompt, and Home Sync ([#26](https://github.com/pocket-financer/pocket-financer-ios/issues/26)) ([3a6a47b](https://github.com/pocket-financer/pocket-financer-ios/commit/3a6a47b9dca572d0bbe216749ea054ced22dc137))
+* add Live Activity for foreground alert sync progress ([#29](https://github.com/pocket-financer/pocket-financer-ios/issues/29)) ([6dbdf54](https://github.com/pocket-financer/pocket-financer-ios/commit/6dbdf549227bfb9ec5b7aba84a76c0e679580001))
+* **ui:** Direction B (Rams Counterbalance) UX & UI redesign ([#21](https://github.com/pocket-financer/pocket-financer-ios/issues/21)) ([0f3cd28](https://github.com/pocket-financer/pocket-financer-ios/commit/0f3cd28a3c2c821b48741b8286636d7a1829b144))
+
+
+### Bug Fixes
+
+* resolve Xcode 26 SwiftUI and concurrency warnings ([#28](https://github.com/pocket-financer/pocket-financer-ios/issues/28)) ([5e4d783](https://github.com/pocket-financer/pocket-financer-ios/commit/5e4d783ddcefb2f6240503a6ac908da1da143139))
+* **sms:** sync native contract assets, Apple FM schema, and INT-04 prefilter ([#20](https://github.com/pocket-financer/pocket-financer-ios/issues/20)) ([f0523a1](https://github.com/pocket-financer/pocket-financer-ios/commit/f0523a1b52fca4b5b125de5ed6cdaa5fde3815c6))
+* **sync:** harden iOS alert sync notifications, prefiltering, and settings UX ([#30](https://github.com/pocket-financer/pocket-financer-ios/issues/30)) ([6909593](https://github.com/pocket-financer/pocket-financer-ios/commit/690959391d902453734e36ebeb0781a836bfeea6))
+* **transactions:** prevent pull-down header and filter strip overlap ([#24](https://github.com/pocket-financer/pocket-financer-ios/issues/24)) ([58a95c2](https://github.com/pocket-financer/pocket-financer-ios/commit/58a95c23abe92fc36cefa009246c5d8bc23b92b2))
+* **ui:** preserve review word chip identifiers and harden UI test hittability ([#27](https://github.com/pocket-financer/pocket-financer-ios/issues/27)) ([661b056](https://github.com/pocket-financer/pocket-financer-ios/commit/661b05655fc7b99ca0b271b580935ebe6087d481))
+
 ## [0.2.0](https://github.com/pocket-financer/pocket-financer-ios/compare/v0.1.0...v0.2.0) (2026-12-01)
 
 
