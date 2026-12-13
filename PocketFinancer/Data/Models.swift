@@ -35,6 +35,97 @@ enum AccountKind: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+nonisolated enum AlertSourceChannel: String, CaseIterable, Codable, Identifiable, Sendable {
+    case sms
+    case appNotification = "app_notification"
+    case emailNotification = "email_notification"
+    case walletTap = "wallet_tap"
+    case manual
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .sms:
+            "SMS"
+        case .appNotification:
+            "App Notification"
+        case .emailNotification:
+            "Email"
+        case .walletTap:
+            "Wallet Tap"
+        case .manual:
+            "Manual"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .sms:
+            "message"
+        case .appNotification:
+            "bell.badge"
+        case .emailNotification:
+            "envelope"
+        case .walletTap:
+            "creditcard.and.123"
+        case .manual:
+            "square.and.pencil"
+        }
+    }
+
+    var isExternalNotificationOrSms: Bool {
+        self == .sms || self == .appNotification || self == .emailNotification
+    }
+}
+
+nonisolated enum AccountResolutionKind: String, CaseIterable, Codable, Identifiable, Sendable {
+    case bankAccount = "bank_account"
+    case card
+    case vpa
+    case walletPass = "wallet_pass"
+    case paymentApp = "payment_app"
+
+    var id: String { rawValue }
+
+    var precedenceRank: Int {
+        switch self {
+        case .bankAccount, .card:
+            4
+        case .vpa:
+            3
+        case .walletPass:
+            2
+        case .paymentApp:
+            1
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .bankAccount:
+            "Bank Account"
+        case .card:
+            "Card"
+        case .vpa:
+            "UPI / VPA"
+        case .walletPass:
+            "Wallet Pass"
+        case .paymentApp:
+            "Payment App"
+        }
+    }
+
+    var legacyKind: AccountKind {
+        switch self {
+        case .card, .walletPass:
+            .card
+        case .bankAccount, .vpa, .paymentApp:
+            .account
+        }
+    }
+}
+
 @Model
 final class InboxAlert {
     @Attribute(.unique) var id: UUID
@@ -56,6 +147,7 @@ final class InboxAlert {
     var duplicateOfAlertID: UUID?
     var parserName: String?
     var transactionID: UUID?
+    var sourceChannelRawValue: String?
 
     init(
         id: UUID = UUID(),
@@ -63,6 +155,7 @@ final class InboxAlert {
         contentDigest: String,
         origin: AlertOrigin,
         sourceApplication: String?,
+        sourceChannel: AlertSourceChannel? = nil,
         sender: String,
         rawBody: String,
         receivedAt: Date,
@@ -73,6 +166,7 @@ final class InboxAlert {
         self.contentDigest = contentDigest
         self.originRawValue = origin.rawValue
         self.sourceApplication = sourceApplication
+        self.sourceChannelRawValue = sourceChannel?.rawValue
         self.normalizedSender = AlertSourceIdentity.normalizedSender(sender)
         self.sender = sender
         self.rawBody = rawBody
@@ -91,6 +185,32 @@ final class InboxAlert {
     var origin: AlertOrigin {
         get { AlertOrigin(rawValue: originRawValue) ?? .shortcut }
         set { originRawValue = newValue.rawValue }
+    }
+
+    var sourceChannel: AlertSourceChannel {
+        get {
+            if let sourceChannelRawValue, let parsed = AlertSourceChannel(rawValue: sourceChannelRawValue) {
+                return parsed
+            }
+            if origin == .manual {
+                return .manual
+            }
+            if let app = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                !app.isEmpty,
+                app != "messages",
+                app != "sms"
+            {
+                if app.contains("wallet") && rawBody.hasPrefix("[Apple Wallet Tap]") {
+                    return .walletTap
+                }
+                if ["mail", "gmail", "outlook", "spark", "yahoo mail"].contains(app) {
+                    return .emailNotification
+                }
+                return .appNotification
+            }
+            return .sms
+        }
+        set { sourceChannelRawValue = newValue.rawValue }
     }
 
     func eraseSensitiveEvidence(now: Date = .now) {
@@ -166,6 +286,11 @@ final class Transaction {
         set { reviewStateRawValue = newValue.rawValue }
     }
 
+    var counterparty: String {
+        get { merchant }
+        set { merchant = newValue }
+    }
+
     var decimalAmount: Decimal {
         let scale = CurrencyFormatter.supportedScales[currencyCode.uppercased()] ?? 2
         let divisor = pow(Decimal(10), scale)
@@ -184,6 +309,7 @@ final class Account {
     var name: String
     var bank: String
     var kindRawValue: String
+    var accountKindRawValue: String?
     var suffix: String?
     var createdAt: Date
     var updatedAt: Date
@@ -193,6 +319,7 @@ final class Account {
         name: String,
         bank: String,
         kind: AccountKind,
+        accountKind: AccountResolutionKind? = nil,
         suffix: String?,
         now: Date = .now
     ) {
@@ -200,6 +327,7 @@ final class Account {
         self.name = name
         self.bank = bank
         self.kindRawValue = kind.rawValue
+        self.accountKindRawValue = accountKind?.rawValue
         self.suffix = suffix
         self.createdAt = now
         self.updatedAt = now
@@ -208,5 +336,76 @@ final class Account {
     var kind: AccountKind {
         get { AccountKind(rawValue: kindRawValue) ?? .unknown }
         set { kindRawValue = newValue.rawValue }
+    }
+
+    var resolutionKind: AccountResolutionKind {
+        get {
+            if let accountKindRawValue, let parsed = AccountResolutionKind(rawValue: accountKindRawValue) {
+                return parsed
+            }
+            switch kind {
+            case .card:
+                return .card
+            case .account:
+                return suffix == nil && name.contains("@") ? .vpa : .bankAccount
+            case .unknown:
+                return .paymentApp
+            }
+        }
+        set { accountKindRawValue = newValue.rawValue }
+    }
+}
+
+@Model
+final class TransactionLinkedAlert {
+    @Attribute(.unique) var id: UUID
+    var transactionID: UUID
+    var sourceAlertID: UUID
+    var sourceChannelRawValue: String
+    var sourceApplication: String?
+    var sender: String
+    var rawBody: String
+    var receivedAt: Date
+    var isPrimary: Bool
+    var referenceIDsRawValue: String
+    var embeddedTimestampEpochMs: Int64?
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        transactionID: UUID,
+        sourceAlertID: UUID,
+        sourceChannel: AlertSourceChannel,
+        sourceApplication: String?,
+        sender: String,
+        rawBody: String,
+        receivedAt: Date,
+        isPrimary: Bool,
+        referenceIDs: [String] = [],
+        embeddedTimestampEpochMs: Int64? = nil,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.transactionID = transactionID
+        self.sourceAlertID = sourceAlertID
+        self.sourceChannelRawValue = sourceChannel.rawValue
+        self.sourceApplication = sourceApplication
+        self.sender = sender
+        self.rawBody = rawBody
+        self.receivedAt = receivedAt
+        self.isPrimary = isPrimary
+        self.referenceIDsRawValue = referenceIDs.joined(separator: "\n")
+        self.embeddedTimestampEpochMs = embeddedTimestampEpochMs
+        self.createdAt = createdAt
+    }
+
+    var sourceChannel: AlertSourceChannel {
+        get { AlertSourceChannel(rawValue: sourceChannelRawValue) ?? .sms }
+        set { sourceChannelRawValue = newValue.rawValue }
+    }
+
+    var referenceIDs: [String] {
+        get { referenceIDsRawValue.split(separator: "\n").map(String.init) }
+        set { referenceIDsRawValue = newValue.joined(separator: "\n") }
     }
 }

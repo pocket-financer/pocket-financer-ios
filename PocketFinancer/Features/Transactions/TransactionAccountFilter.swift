@@ -103,7 +103,7 @@ enum TransactionAccountFilter: Equatable, Hashable, Sendable {
         return result
     }
 
-    static func displayLabel(for account: Account) -> String {
+    nonisolated static func displayLabel(for account: Account) -> String {
         let trimmedBank = account.bank.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = account.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSuffix = account.suffix?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -189,7 +189,7 @@ enum TransactionAccountFilter: Equatable, Hashable, Sendable {
         if !searchText.isEmpty {
             return TransactionEmptyState(
                 title: "No matches",
-                detail: "Try a different merchant or account.",
+                detail: "Try a different counterparty or account.",
                 actionTitle: nil
             )
         }

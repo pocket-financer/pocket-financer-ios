@@ -27,7 +27,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-source",
                 contentDigest: "migration-digest",
                 origin: .manual,
@@ -75,7 +75,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-v2-source",
                 contentDigest: "migration-v2-digest",
                 origin: .manual,
@@ -139,7 +139,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-v3-source",
                 contentDigest: "migration-v3-digest",
                 origin: .manual,
@@ -210,7 +210,7 @@ final class SchemaMigrationTests: XCTestCase {
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
             context.insert(
-                InboxAlert(
+                PocketFinancerSchemaV7.InboxAlert(
                     id: alertID,
                     sourceIdentity: "v4-synthetic-source",
                     contentDigest: "v4-synthetic-digest",
@@ -322,7 +322,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 id: alertID,
                 sourceIdentity: "migration-v6-source",
                 contentDigest: "migration-v6-digest",
@@ -394,6 +394,106 @@ final class SchemaMigrationTests: XCTestCase {
         try context.save()
         let releaseStates = try context.fetch(FetchDescriptor<SmsContractReleaseState>())
         XCTAssertEqual(releaseStates.map(\.releaseID), [SmsContractAssets.releaseID])
+    }
+
+    @MainActor
+    func testLightweightMigrationFromV7PreservesDataAndSupportsV8ChannelKindAndLinkedAlerts() throws {
+        let (directoryURL, storeURL) = try makeTemporaryStoreURL(label: "V7")
+        let alertID = UUID()
+        let accountID = UUID()
+        let transactionID = UUID()
+        try autoreleasepool {
+            let schema = Schema(versionedSchema: PocketFinancerSchemaV7.self)
+            let configuration = ModelConfiguration(
+                "PocketFinancerV7MigrationTest",
+                schema: schema,
+                url: storeURL,
+                allowsSave: true,
+                cloudKitDatabase: .none
+            )
+            let container = try ModelContainer(for: schema, configurations: configuration)
+            let context = container.mainContext
+            context.insert(
+                PocketFinancerSchemaV7.InboxAlert(
+                    id: alertID,
+                    sourceIdentity: "migration-v7-source",
+                    contentDigest: "migration-v7-digest",
+                    origin: .shortcut,
+                    sourceApplication: "Messages",
+                    sender: "AX-HDFCBK",
+                    rawBody: TestFixtures.validBody,
+                    receivedAt: TestFixtures.receivedAt
+                )
+            )
+            context.insert(
+                PocketFinancerSchemaV7.Account(
+                    id: accountID,
+                    name: "HDFC ••0000",
+                    bank: "HDFC Bank",
+                    kind: .account,
+                    suffix: "0000"
+                )
+            )
+            context.insert(
+                Transaction(
+                    id: transactionID,
+                    amountMinorUnits: 50_000,
+                    currencyCode: "INR",
+                    merchant: "Demo Store",
+                    occurredAt: TestFixtures.receivedAt,
+                    direction: .debit,
+                    accountID: accountID,
+                    accountLabel: "HDFC ••0000",
+                    isEdited: false,
+                    parserName: SmsContractAssets.releaseID,
+                    reviewState: .confirmed,
+                    sourceAlertID: alertID,
+                    amountEvidenceText: "Rs.500.00",
+                    dateEvidenceText: nil
+                )
+            )
+            context.insert(
+                SmsContractReleaseState(
+                    releaseID: SmsContractAssets.releaseID,
+                    activatedAt: TestFixtures.receivedAt
+                )
+            )
+            try context.save()
+        }
+
+        let migratedDatabase = try AppDatabase(storeURL: storeURL)
+        Self.retainedMigratedStores.append((migratedDatabase, directoryURL))
+        let context = migratedDatabase.container.mainContext
+
+        let alerts = try context.fetch(FetchDescriptor<InboxAlert>())
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(alerts.first?.sourceChannel, .sms)
+        XCTAssertEqual(alerts.first?.rawBody, TestFixtures.validBody)
+
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        XCTAssertEqual(accounts.count, 1)
+        XCTAssertEqual(accounts.first?.resolutionKind, .bankAccount)
+
+        let transactions = try context.fetch(FetchDescriptor<Transaction>())
+        XCTAssertEqual(transactions.count, 1)
+        XCTAssertEqual(transactions.first?.counterparty, "Demo Store")
+
+        let linked = TransactionLinkedAlert(
+            transactionID: transactionID,
+            sourceAlertID: alertID,
+            sourceChannel: .sms,
+            sourceApplication: "Messages",
+            sender: "AX-HDFCBK",
+            rawBody: TestFixtures.validBody,
+            receivedAt: TestFixtures.receivedAt,
+            isPrimary: true
+        )
+        context.insert(linked)
+        try context.save()
+
+        let fetchedLinked = try context.fetch(FetchDescriptor<TransactionLinkedAlert>())
+        XCTAssertEqual(fetchedLinked.count, 1)
+        XCTAssertEqual(fetchedLinked.first?.sourceChannel, .sms)
     }
 
     private func makeTemporaryStoreURL(label: String) throws -> (URL, URL) {

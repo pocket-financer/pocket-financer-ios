@@ -1,24 +1,13 @@
 import Foundation
 
 enum CurrencyFormatter {
-    nonisolated static let supportedScales: [String: Int] = [
-        "AED": 2,
-        "AUD": 2,
-        "CAD": 2,
-        "CHF": 2,
-        "EUR": 2,
-        "GBP": 2,
-        "INR": 2,
-        "JPY": 0,
-        "SGD": 2,
-        "USD": 2,
-    ]
+    nonisolated static let supportedScales: [String: Int] = CurrencyProfileRegistry.scales
 
-    static func string(minorUnits: Int64, currencyCode: String) -> String {
+    nonisolated static func string(minorUnits: Int64, currencyCode: String) -> String {
         string(minorUnits: Decimal(minorUnits), currencyCode: currencyCode)
     }
 
-    static func string(minorUnits: Decimal, currencyCode: String) -> String {
+    nonisolated static func string(minorUnits: Decimal, currencyCode: String) -> String {
         let normalizedCode = currencyCode.uppercased()
         let scale = supportedScales[normalizedCode] ?? 2
         let formatter = NumberFormatter()
@@ -32,7 +21,7 @@ enum CurrencyFormatter {
         return formatter.string(from: amount) ?? "\(normalizedCode) \(amount)"
     }
 
-    static func minorUnits(
+    nonisolated static func minorUnits(
         fromMajorUnitText text: String,
         currencyCode: String,
         locale: Locale = .current
@@ -63,7 +52,7 @@ enum CurrencyFormatter {
         return NSDecimalNumber(decimal: integral).int64Value
     }
 
-    static func editableMajorUnits(minorUnits: Int64, currencyCode: String) -> String {
+    nonisolated static func editableMajorUnits(minorUnits: Int64, currencyCode: String) -> String {
         let scale = supportedScales[currencyCode.uppercased()] ?? 2
         let divisor = (0..<scale).reduce(Decimal(1)) { value, _ in value * 10 }
         return NSDecimalNumber(decimal: Decimal(minorUnits) / divisor).stringValue
@@ -73,7 +62,7 @@ enum CurrencyFormatter {
         let normalizedCode = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let base: String
         switch normalizedCode {
-        case "AUD", "CAD", "SGD", "USD":
+        case "AUD", "CAD", "HKD", "MXN", "NZD", "SGD", "TWD", "USD":
             base = "dollarsign.circle"
         case "CHF":
             base = "francsign.circle"
@@ -83,8 +72,10 @@ enum CurrencyFormatter {
             base = "sterlingsign.circle"
         case "INR":
             base = "indianrupeesign.circle"
-        case "JPY":
+        case "CNY", "JPY":
             base = "yensign.circle"
+        case "KRW":
+            base = "wonsign.circle"
         default:
             return filled ? "banknote.fill" : "banknote"
         }

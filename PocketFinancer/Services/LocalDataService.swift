@@ -90,6 +90,9 @@ struct LocalDataService {
             for transaction in try context.fetch(FetchDescriptor<Transaction>()) {
                 context.delete(transaction)
             }
+            for linkedAlert in try context.fetch(FetchDescriptor<TransactionLinkedAlert>()) {
+                context.delete(linkedAlert)
+            }
             for account in try context.fetch(FetchDescriptor<Account>()) {
                 context.delete(account)
             }

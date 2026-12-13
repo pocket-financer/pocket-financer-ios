@@ -8,6 +8,87 @@ enum AlertSourceIdentity {
         sender.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(with: Locale(identifier: "en_US_POSIX"))
     }
 
+    nonisolated static func isSelfNotification(
+        sourceApplication: String?,
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> Bool {
+        guard let raw = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let folded = raw.lowercased()
+        if folded == "pocket financer" || folded == "pocketfinancer" {
+            return true
+        }
+        if let bundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            !bundleID.isEmpty,
+            folded == bundleID
+        {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func resolveSourceChannel(
+        sourceApplication: String?,
+        title: String? = nil,
+        origin: AlertOrigin = .shortcut,
+        explicitChannel: AlertSourceChannel? = nil
+    ) -> AlertSourceChannel {
+        if let explicitChannel {
+            return explicitChannel
+        }
+        let app = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let loweredApp = app.lowercased()
+        let hasTitle = !(title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if origin == .manual && (app.isEmpty || loweredApp == "pocket financer") {
+            return .manual
+        }
+        if (app.isEmpty || loweredApp == "messages" || loweredApp == "sms") && !hasTitle {
+            return .sms
+        }
+        if ["mail", "gmail", "outlook", "spark", "yahoo mail", "proton mail", "apple mail"].contains(loweredApp)
+            || loweredApp.contains(".mail")
+            || loweredApp.contains("gmail")
+        {
+            return .emailNotification
+        }
+        return .appNotification
+    }
+
+    nonisolated static func canonicalAlertBody(
+        body: String,
+        title: String? = nil,
+        sourceApplication: String? = nil,
+        channel: AlertSourceChannel
+    ) -> String {
+        guard channel == .appNotification || channel == .emailNotification else {
+            return body
+        }
+        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBody.isEmpty else { return body }
+
+        let trimmedApp = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        // Preserve already-canonicalized "[App]\n..." payloads without double-wrapping.
+        if trimmedBody.hasPrefix("["),
+            let newlineIndex = trimmedBody.firstIndex(of: "\n"),
+            trimmedBody[..<newlineIndex].hasSuffix("]")
+        {
+            return body
+        }
+
+        var lines: [String] = []
+        if !trimmedApp.isEmpty {
+            lines.append("[\(trimmedApp)]")
+        }
+        if !trimmedTitle.isEmpty && trimmedTitle != trimmedBody {
+            lines.append(trimmedTitle)
+        }
+        lines.append(body)
+        return lines.joined(separator: "\n")
+    }
+
     static func fingerprint(
         sender: String,
         body: String,

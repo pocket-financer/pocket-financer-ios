@@ -71,9 +71,42 @@ nonisolated struct LiveEngineActiveAlert: Equatable, Sendable {
     let alertIndex: Int
     let alertTotal: Int
     let stage: LiveEngineStage
+    let sourceChannel: AlertSourceChannel
+    let sourceApplication: String?
+
+    init(
+        alertID: UUID,
+        sender: String,
+        body: String,
+        alertIndex: Int,
+        alertTotal: Int,
+        stage: LiveEngineStage,
+        sourceChannel: AlertSourceChannel = .sms,
+        sourceApplication: String? = nil
+    ) {
+        self.alertID = alertID
+        self.sender = sender
+        self.body = body
+        self.alertIndex = alertIndex
+        self.alertTotal = alertTotal
+        self.stage = stage
+        self.sourceChannel = sourceChannel
+        self.sourceApplication = sourceApplication
+    }
 
     var trimmedSender: String {
         sender.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var provenanceLabel: String {
+        let app = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !app.isEmpty && app.lowercased() != "messages" && app.lowercased() != "sms" {
+            return "\(sourceChannel.displayName) · \(app)"
+        }
+        if !trimmedSender.isEmpty {
+            return "\(sourceChannel.displayName) · \(trimmedSender)"
+        }
+        return sourceChannel.displayName
     }
 
     var stageSummary: String {
@@ -160,6 +193,8 @@ final class LiveEngineCoordinator {
         body: String,
         index: Int,
         total: Int,
+        sourceChannel: AlertSourceChannel = .sms,
+        sourceApplication: String? = nil,
         sessionToken: UUID? = nil
     ) {
         if let sessionToken, activeSessionToken != sessionToken {
@@ -171,7 +206,31 @@ final class LiveEngineCoordinator {
             body: body,
             alertIndex: max(index, 1),
             alertTotal: max(total, max(index, 1)),
-            stage: .prefilter
+            stage: .prefilter,
+            sourceChannel: sourceChannel,
+            sourceApplication: sourceApplication
+        )
+    }
+
+    func updateSourceMetadata(
+        for alertID: UUID,
+        sourceChannel: AlertSourceChannel,
+        sourceApplication: String?,
+        sessionToken: UUID? = nil
+    ) {
+        if let sessionToken, activeSessionToken != sessionToken {
+            return
+        }
+        guard let current = activeAlert, current.alertID == alertID else { return }
+        activeAlert = LiveEngineActiveAlert(
+            alertID: current.alertID,
+            sender: current.sender,
+            body: current.body,
+            alertIndex: current.alertIndex,
+            alertTotal: current.alertTotal,
+            stage: current.stage,
+            sourceChannel: sourceChannel,
+            sourceApplication: sourceApplication
         )
     }
 
@@ -200,7 +259,9 @@ final class LiveEngineCoordinator {
             body: current.body,
             alertIndex: current.alertIndex,
             alertTotal: current.alertTotal,
-            stage: nextStage
+            stage: nextStage,
+            sourceChannel: current.sourceChannel,
+            sourceApplication: current.sourceApplication
         )
     }
 
@@ -268,6 +329,14 @@ final class LiveEngineCoordinator {
             makeStageObserver: { [weak self] alertID in
                 self?.makeObserver(for: alertID, sessionToken: sessionToken)
                     ?? NoOpSmsProcessingObserver()
+            },
+            onSourceMetadata: { [weak self] alertID, channel, sourceApp in
+                self?.updateSourceMetadata(
+                    for: alertID,
+                    sourceChannel: channel,
+                    sourceApplication: sourceApp,
+                    sessionToken: sessionToken
+                )
             }
         )
     }

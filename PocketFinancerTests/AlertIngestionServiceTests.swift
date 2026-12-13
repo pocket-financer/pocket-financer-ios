@@ -44,7 +44,19 @@ private struct GroundedIngestionExtractor: FoundationSmsExtracting {
         let document: [String: Any]
         if source.contains("OTP") || source.contains("statement summary") {
             document = ["decision": "none"]
+        } else if source.contains("abstain") {
+            document = ["decision": "abstain"]
         } else {
+            let accountField: Any =
+                if let resolvedAccount = try? field(
+                    source: source,
+                    alternatives: ["XXXXXX0000", "**0000"],
+                    value: ["reference": source.contains("XXXXXX0000") ? "XXXXXX0000" : "**0000"]
+                ) {
+                    resolvedAccount
+                } else {
+                    NSNull()
+                }
             document = [
                 "decision": "posted",
                 "amount": try field(
@@ -57,11 +69,7 @@ private struct GroundedIngestionExtractor: FoundationSmsExtracting {
                     alternatives: ["debited"],
                     value: ["value": "debit"]
                 ),
-                "account": try field(
-                    source: source,
-                    alternatives: ["XXXXXX0000", "**0000"],
-                    value: ["reference": source.contains("XXXXXX0000") ? "XXXXXX0000" : "**0000"]
-                ),
+                "account": accountField,
                 "counterparty": try field(
                     source: source,
                     alternatives: ["Demo Store"],
@@ -219,8 +227,9 @@ final class AlertIngestionServiceTests: XCTestCase {
             extractorEligibilityOverride: true
         )
 
+        let body = "abstain: INR 500.00 was debited from account **0000 at Demo Store."
         let receipt = try await service.ingest(
-            body: "INR 500.00 was debited from account **0000 at Demo Store.",
+            body: body,
             sender: "AX-HDFCBK",
             receivedAt: TestFixtures.receivedAt,
             sourceApplication: "Messages",
@@ -237,13 +246,66 @@ final class AlertIngestionServiceTests: XCTestCase {
         XCTAssertTrue(try context.fetch(FetchDescriptor<Transaction>()).isEmpty)
         XCTAssertTrue(try context.fetch(FetchDescriptor<ExtractionRun>()).isEmpty)
 
+        func scalarSpan(_ token: String) throws -> UnicodeScalarSpan {
+            let range = try XCTUnwrap(body.range(of: token))
+            let start = body[..<range.lowerBound].unicodeScalars.count
+            let end = start + body[range].unicodeScalars.count
+            return try UnicodeScalarSpan(source: body, startScalar: start, endScalar: end, text: token)
+        }
+
         let review = try XCTUnwrap(context.fetch(FetchDescriptor<SmsReviewCase>()).first)
         let command = ReviewCommand(
             actionID: UUID(),
             reviewCaseID: review.id,
             expectedRevision: review.revision,
-            kind: .confirm,
-            corrections: [],
+            kind: .correct,
+            corrections: [
+                SmsFieldCorrection(
+                    field: "amount",
+                    classification: .suppliedSourceSupportedCandidateMiss,
+                    previousRevisionID: nil,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: try scalarSpan("INR 500.00"),
+                    newValue: "50000"
+                ),
+                SmsFieldCorrection(
+                    field: "direction",
+                    classification: .suppliedSourceSupportedCandidateMiss,
+                    previousRevisionID: nil,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: try scalarSpan("debited"),
+                    newValue: "debit"
+                ),
+                SmsFieldCorrection(
+                    field: "account",
+                    classification: .suppliedSourceSupportedCandidateMiss,
+                    previousRevisionID: nil,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: try scalarSpan("**0000"),
+                    newValue: "0000"
+                ),
+                SmsFieldCorrection(
+                    field: "new_account_name",
+                    classification: .suppliedManualUngroundedValue,
+                    previousRevisionID: nil,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: nil,
+                    newValue: "HDFC Checking"
+                ),
+                SmsFieldCorrection(
+                    field: "new_account_bank",
+                    classification: .suppliedManualUngroundedValue,
+                    previousRevisionID: nil,
+                    candidateID: nil,
+                    evidence: nil,
+                    scalarEvidence: nil,
+                    newValue: "HDFC Bank"
+                ),
+            ],
             retryConfiguration: nil
         )
         let store = SmsProcessingStore(modelContainer: database.container)
@@ -284,7 +346,7 @@ final class AlertIngestionServiceTests: XCTestCase {
         XCTAssertEqual(try verification.fetch(FetchDescriptor<SmsUserFeedbackEvent>()).count, 1)
         XCTAssertEqual(
             try verification.fetch(FetchDescriptor<SmsReviewCase>()).first?.state,
-            .confirmed
+            .corrected
         )
     }
 
@@ -547,7 +609,7 @@ final class AlertIngestionServiceTests: XCTestCase {
         }
 
         let first = try await service.ingest(
-            body: "INR 500.00 was debited from account **0000 at Demo Store.",
+            body: "INR 500.00 was debited at Demo Store.",
             sender: "BANK",
             receivedAt: TestFixtures.receivedAt,
             sourceApplication: "Messages",
@@ -587,7 +649,7 @@ final class AlertIngestionServiceTests: XCTestCase {
             extractorEligibilityOverride: true
         )
         let first = try await service.ingest(
-            body: TestFixtures.validBody,
+            body: "INR 500.00 was debited at Demo Store.",
             sender: "BANK",
             receivedAt: TestFixtures.receivedAt,
             sourceApplication: "Messages",
@@ -1033,6 +1095,27 @@ final class AlertIngestionServiceTests: XCTestCase {
         defer { restore() }
         let database = try TestFixtures.makeInMemoryDatabase()
         let context = database.container.mainContext
+        let primaryAccount = Account(
+            name: "HDFC Checking", bank: "HDFC Bank", kind: .account, suffix: "0000"
+        )
+        let competingAccount = Account(
+            name: "HDFC Duplicate", bank: "HDFC Bank", kind: .account, suffix: "0000"
+        )
+        context.insert(primaryAccount)
+        context.insert(competingAccount)
+        for account in [primaryAccount, competingAccount] {
+            context.insert(
+                SmsAccountAlias(
+                    accountID: account.id,
+                    normalizedAliasHash: CanonicalJSON.sha256("suffix:0000"),
+                    aliasKind: "suffix",
+                    matchingScope: "owned_account_v1",
+                    confirmedByUser: true
+                )
+            )
+        }
+        try context.save()
+
         let service = AlertIngestionService(
             context: context,
             smsExtractor: GroundedIngestionExtractor(),
@@ -1047,17 +1130,15 @@ final class AlertIngestionServiceTests: XCTestCase {
         )
         XCTAssertEqual(initial.disposition, .needsReview)
 
-        let account = Account(name: "HDFC Checking", bank: "HDFC Bank", kind: .account, suffix: "0000")
-        context.insert(account)
-        context.insert(
-            SmsAccountAlias(
-                accountID: account.id,
-                normalizedAliasHash: CanonicalJSON.sha256("suffix:0000"),
-                aliasKind: "suffix",
-                matchingScope: "owned_account_v1",
-                confirmedByUser: true
-            )
+        // Removing the competing alias disambiguates suffix 0000 so retry auto-saves.
+        let competingID = competingAccount.id
+        let competingAliases = try context.fetch(
+            FetchDescriptor<SmsAccountAlias>(predicate: #Predicate { $0.accountID == competingID })
         )
+        for alias in competingAliases {
+            context.delete(alias)
+        }
+        context.delete(competingAccount)
         try context.save()
 
         let retried = await service.processPending(limit: 20, includeNeedsReview: true)
@@ -1588,10 +1669,10 @@ final class AlertIngestionServiceTests: XCTestCase {
         receivedAt: Date = TestFixtures.receivedAt
     ) throws -> IngestionReceipt {
         try service.enqueue(
-            body: "INR 500.00 was debited from account **0000 at Demo Store.",
-            sender: "INVENTED",
+            body: "INR 500.00 was debited at Demo Store.",
+            sender: "SYNTH-BANK",
             receivedAt: receivedAt,
-            sourceApplication: "Invented connector",
+            sourceApplication: "Messages",
             origin: .manual
         )
     }

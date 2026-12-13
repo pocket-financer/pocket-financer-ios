@@ -133,7 +133,7 @@ final class AlertSyncCoordinator {
         confirmedPrimaryCurrency: String? = PrimaryCurrencySettings.confirmedCode,
         defaults: UserDefaults = .standard,
         notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient(),
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         extractorEligibilityOverride: Bool? = nil
     ) {
         isSceneActive = true
@@ -235,7 +235,7 @@ final class AlertSyncCoordinator {
         liveEngine: LiveEngineCoordinator?,
         defaults: UserDefaults = .standard,
         notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient(),
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         extractorEligibilityOverride: Bool? = nil
     ) {
         if isSyncing || (liveEngine?.isActive ?? false) {
@@ -319,6 +319,9 @@ final class AlertSyncCoordinator {
                 },
                 makeStageObserver: { alertID in
                     engineObserver?.makeStageObserver(alertID) ?? NoOpSmsProcessingObserver()
+                },
+                onSourceMetadata: { alertID, channel, sourceApp in
+                    engineObserver?.onSourceMetadata?(alertID, channel, sourceApp)
                 }
             )
 
@@ -448,7 +451,7 @@ final class AlertSyncCoordinator {
     @discardableResult
     func runBackgroundNotificationSync(
         softBudgetSeconds: TimeInterval = AlertSyncCoordinator.backgroundSoftBudgetSeconds,
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         },

@@ -510,7 +510,7 @@ nonisolated struct CashFlowHeatmapModel: Equatable, Sendable {
                 let amount = Decimal(item.amountMinorUnits)
                 if item.direction == .debit {
                     let merchantName = item.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let resolvedMerchant = merchantName.isEmpty ? "Unknown Merchant" : merchantName
+                    let resolvedMerchant = merchantName.isEmpty ? "Unknown Counterparty" : merchantName
                     byMerchant[resolvedMerchant, default: .zero] += amount
                 }
 

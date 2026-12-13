@@ -153,6 +153,34 @@ nonisolated struct SmsClauseAnnotation: Codable, Equatable, Sendable {
     let financialFamilies: [SmsFinancialFamily]
 }
 
+nonisolated struct SmsReferenceID: Codable, Equatable, Sendable {
+    let refType: String
+    let value: String
+    let evidence: SmsEvidenceSpan
+
+    enum CodingKeys: String, CodingKey {
+        case refType = "ref_type"
+        case value
+        case evidence
+    }
+}
+
+nonisolated struct SmsEmbeddedTimestamp: Codable, Equatable, Sendable {
+    let rawText: String
+    let normalizedISO: String
+    let epochMs: Int64?
+    let precision: String
+    let evidence: SmsEvidenceSpan
+
+    enum CodingKeys: String, CodingKey {
+        case rawText = "raw_text"
+        case normalizedISO = "normalized_iso"
+        case epochMs = "epoch_ms"
+        case precision
+        case evidence
+    }
+}
+
 nonisolated struct SmsAnalysis: Codable, Equatable, Sendable {
     let contract: String
     let analysisID: String
@@ -172,6 +200,52 @@ nonisolated struct SmsAnalysis: Codable, Equatable, Sendable {
     let sourceTimestampProvenance: String
     let unicodeDatabaseVersion: String
     let clauseAnnotations: [SmsClauseAnnotation]
+    let referenceIDs: [SmsReferenceID]
+    let embeddedTimestamps: [SmsEmbeddedTimestamp]
+
+    init(
+        contract: String,
+        analysisID: String,
+        configurationHash: String,
+        sourceHash: String,
+        source: String,
+        clauses: [SmsClause],
+        candidates: [SmsCandidate],
+        cues: [SmsCue],
+        reasonCodes: [String],
+        completedEventCount: Int,
+        profileID: String,
+        primaryCurrency: String,
+        normalizedStructuralFingerprint: String,
+        currencyContextHash: String,
+        sourceTimestampEpochMilliseconds: Int64?,
+        sourceTimestampProvenance: String,
+        unicodeDatabaseVersion: String,
+        clauseAnnotations: [SmsClauseAnnotation],
+        referenceIDs: [SmsReferenceID] = [],
+        embeddedTimestamps: [SmsEmbeddedTimestamp] = []
+    ) {
+        self.contract = contract
+        self.analysisID = analysisID
+        self.configurationHash = configurationHash
+        self.sourceHash = sourceHash
+        self.source = source
+        self.clauses = clauses
+        self.candidates = candidates
+        self.cues = cues
+        self.reasonCodes = reasonCodes
+        self.completedEventCount = completedEventCount
+        self.profileID = profileID
+        self.primaryCurrency = primaryCurrency
+        self.normalizedStructuralFingerprint = normalizedStructuralFingerprint
+        self.currencyContextHash = currencyContextHash
+        self.sourceTimestampEpochMilliseconds = sourceTimestampEpochMilliseconds
+        self.sourceTimestampProvenance = sourceTimestampProvenance
+        self.unicodeDatabaseVersion = unicodeDatabaseVersion
+        self.clauseAnnotations = clauseAnnotations
+        self.referenceIDs = referenceIDs
+        self.embeddedTimestamps = embeddedTimestamps
+    }
 
     var canonicalJSON: String {
         get throws {
@@ -193,7 +267,7 @@ nonisolated struct SmsAnalysis: Codable, Equatable, Sendable {
                     ] as [String: Any]
                 },
                 "metadata": [
-                    "analyzer_behavior_version": "pocketfinancer.structural-sms-analyzer/2",
+                    "analyzer_behavior_version": "pocketfinancer.structural-alert-analyzer/3",
                     "clause_annotations": clauseAnnotations.map {
                         [
                             "clause_id": $0.clauseID,
@@ -211,9 +285,25 @@ nonisolated struct SmsAnalysis: Codable, Equatable, Sendable {
                         candidates.compactMap { $0.kind == .direction ? $0.clauseID : nil }
                     ).count,
                     "currency_context_hash": currencyContextHash,
+                    "embedded_timestamps": embeddedTimestamps.map {
+                        [
+                            "epoch_ms": $0.epochMs as Any? ?? NSNull(),
+                            "evidence": evidenceJSONObject($0.evidence),
+                            "normalized_iso": $0.normalizedISO,
+                            "precision": $0.precision,
+                            "raw_text": $0.rawText,
+                        ] as [String: Any]
+                    },
                     "input_valid": !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     "is_outgoing": false,
                     "normalized_structural_fingerprint": normalizedStructuralFingerprint,
+                    "reference_ids": referenceIDs.map {
+                        [
+                            "evidence": evidenceJSONObject($0.evidence),
+                            "ref_type": $0.refType,
+                            "value": $0.value,
+                        ] as [String: Any]
+                    },
                     "source_timestamp": [
                         "epoch_ms": sourceTimestampEpochMilliseconds as Any? ?? NSNull(),
                         "provenance": sourceTimestampProvenance,

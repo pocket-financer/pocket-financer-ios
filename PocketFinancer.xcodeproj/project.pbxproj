@@ -94,8 +94,8 @@
 		000000000000000000000030 /* PocketFinancer */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				000000000000000000000034 /* Exceptions for "PocketFinancer" folder in "PocketFinancerWidgets" target */,
 				000000000000000000000035 /* Exceptions for "PocketFinancer" folder in "PocketFinancer" target */,
+				000000000000000000000034 /* Exceptions for "PocketFinancer" folder in "PocketFinancerWidgets" target */,
 			);
 			path = PocketFinancer;
 			sourceTree = "<group>";

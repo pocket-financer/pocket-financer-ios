@@ -1,11 +1,12 @@
 import Foundation
 
-/// Pure, deterministic, strictly fail-open SMS prefilter (`sms-prefilter/1`).
+/// Pure, deterministic, strictly fail-open alert prefilter (`pocketfinancer.alert-prefilter/2`).
 ///
 /// Mirrors `pocketfinancer_sms.prefilter` identically: inspects only the immutable
-/// SMS body and excludes unambiguously non-transactional messages before inference.
+/// SMS or canonical notification body and excludes unambiguously non-transactional
+/// messages before inference.
 nonisolated enum SmsPrefilter {
-    static let policyID = "sms-prefilter/1"
+    static let policyID = "pocketfinancer.alert-prefilter/2"
 
     enum Decision: String, Equatable, Sendable {
         case pass
@@ -14,7 +15,9 @@ nonisolated enum SmsPrefilter {
 
     enum Reason: String, Equatable, Sendable {
         case empty
+        case osSensitiveRedacted = "os_sensitive_redacted"
         case noDigits = "no_digits"
+        case notificationGroupSummary = "notification_group_summary"
         case gamingPromo = "gaming_promo"
         case collectOrMandateRequest = "collect_or_mandate_request"
         case otpVerification = "otp_verification"
@@ -30,6 +33,21 @@ nonisolated enum SmsPrefilter {
     }
 
     private static let hasDigit = RegexPattern(#"\d"#, options: [])
+    private static let leadingAppHeader = RegexPattern(
+        #"^\[[^\]\r\n]{1,64}\][ \t]*\r?\n+"#,
+        options: [.caseInsensitive]
+    )
+    private static let osSensitiveRedacted = RegexPattern(
+        #"^(?:sensitive\s+(?:notification\s+)?content\s+hidden|"#
+            + #"notification\s+content\s+hidden|"#
+            + #"contents?\s+hidden)"#
+            + #"(?:\s*\(\d+\s+(?:messages?|notifications?)\))?\.?$"#
+    )
+    private static let notificationGroupSummary = RegexPattern(
+        #"^(?:you\s+have\s+)?\d{1,4}\s+(?:new\s+|unread\s+)?"#
+            + #"(?:notifications?|messages?|alerts?|emails?|updates?)"#
+            + #"(?:\s+from\s+\d+\s+(?:chats?|conversations?|senders?))?\.?$"#
+    )
     // Future/conditional/negated clauses (for example, "Once approved, money will
     // be debited") must not count as completed movement inside the guard.
     private static let futureOrConditional = RegexPattern(
@@ -41,21 +59,29 @@ nonisolated enum SmsPrefilter {
             + #"refunded|reversed|charged|paid|purchased)\b"#
             + #")"#
     )
-    private static let inrMarker = #"(?:(?<![a-z])(?:rs\.?|inr)(?![a-z])|₹)"#
+    private static let isoCodes =
+        #"aed|aud|brl|cad|chf|cny|czk|dkk|eur|gbp|hkd|huf|idr|ils|inr|jpy|krw|"#
+        + #"mxn|myr|nok|nzd|php|pln|ron|sar|sek|sgd|thb|try|twd|usd|vnd|zar"#
+    private static let currencyMarkerPattern =
+        #"(?:(?<![a-z])(?:rs\.?|"# + isoCodes + #")(?![a-z])|"#
+        + #"(?<![a-z])(?:s|a|au|c|ca|hk|nz|r|nt)?\$|"#
+        + #"(?<![a-z])(?:fr\.?|rm|kr)(?=\s*\d)|"#
+        + #"₹|€|£|¥|₪|₩|₱|฿|₺|₫|zł)"#
+    private static let currencyMarker = RegexPattern(currencyMarkerPattern)
     private static let completedGuard = RegexPattern(
         #"(?:"#
             + #"\b(?:debited|credited|spent|deducted|withdrawn|deposited|transferred|refunded|"#
             + #"reversed|paid|charged|purchased|autopaid|auto-?debited|money\s+transfer|"#
             + #"has\s+been\s+received|received\s+towards|without\s+otp)\b|"#
             + #"\b(?:sent|txn)\s+"#
-            + inrMarker
+            + currencyMarkerPattern
             + #"|"#
             + #"\bpayment\s+of\s+"#
-            + inrMarker
-            + #".*\b(?:successful|received)\b|"#
+            + currencyMarkerPattern
+            + #".*\b(?:successful|received|completed)\b|"#
             + #"\btransaction\s+of\s+"#
-            + inrMarker
-            + #".*\bsuccessful\b"#
+            + currencyMarkerPattern
+            + #".*\b(?:successful|completed)\b"#
             + #")"#
     )
     private static let gamingPromo = RegexPattern(
@@ -70,8 +96,16 @@ nonisolated enum SmsPrefilter {
     private static let collectOrMandateRequest = RegexPattern(
         #"(?:"#
             + #"\bhas\s+requested\s+(?:"#
-            + inrMarker
+            + currencyMarkerPattern
             + #"|\bmoney\b)|"#
+            + #"\brequested\s+(?:"#
+            + currencyMarkerPattern
+            + #"\s*[\d.,]+|[\d.,]+\s*"#
+            + currencyMarkerPattern
+            + #")\s+from\s+you\b|"#
+            + #"\bpayment\s+request\s+(?:of|for)\s+"#
+            + currencyMarkerPattern
+            + #"|"#
             + #"\bonce\s+approved,?\s*(?:money|the\s+amount)\s+will\s+be\s+debited\b|"#
             + #"\bon\s+approving\s+the\s+request\b|"#
             + #"\bupi[- ]mandate\s+request\b|"#
@@ -126,13 +160,17 @@ nonisolated enum SmsPrefilter {
     )
     private static let financialCue = RegexPattern(
         #"(?:"#
-            + #"(?<![a-z])(?:rs\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|jpy|chf)(?![a-z])|"#
-            + #"\brupees?\b|₹|\$|€|£|¥|"#
-            + #"\b(?:bank|a/c|acct|account|card|upi|vpa|neft|imps|rtgs|wallet|"#
-            + #"paytm|phonepe|gpay|simpl|slice|onecard|cred|apay|amazon\s*pay|"#
+            + #"(?<![a-z])(?:rs\.?|"# + isoCodes + #")(?![a-z])|"#
+            + #"(?<![a-z])(?:rm|fr\.)(?=\s*\d)|"#
+            + #"(?<![a-z])kr(?=\s*\d)|"#
+            + #"\brupees?\b|₹|\$|€|£|¥|₪|₩|₱|฿|₺|₫|zł|"#
+            + #"\b(?:bank|a/c|acct|account|card|visa|mastercard|amex|discover|rupay|"#
+            + #"upi|vpa|neft|imps|rtgs|nach|sepa|ach|wire|wallet|"#
+            + #"paytm|phonepe|gpay|google\s*pay|apple\s*pay|samsung\s*(?:pay|wallet)|"#
+            + #"monzo|revolut|wise|venmo|zelle|cash\s*app|paypal|simpl|slice|onecard|cred|apay|amazon\s*pay|"#
             + #"debited|credited|spent|paid|charged|purchase|purchased|deducted|withdrawn|"#
             + #"deposited|transferred|received|refund|reversed|txn|transaction|payment|bill|"#
-            + #"emi|mandate|autopay|balance|salary|dividend|sip|redemption|payout)\b"#
+            + #"emi|mandate|autopay|balance|salary|dividend|sip|redemption|payout|top[- ]?up)\b"#
             + #")"#
     )
 
@@ -140,11 +178,31 @@ nonisolated enum SmsPrefilter {
         if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return Result(decision: .exclude, reason: .empty)
         }
+        let payload = payloadWithoutAppHeader(body)
+        let payloadLines =
+            payload
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let payloadSanitized = futureOrConditional.replacingMatches(in: payload, with: " ")
+        if payloadLines.contains(where: { osSensitiveRedacted.matchesFull($0) })
+            && !completedGuard.containsMatch(in: payloadSanitized)
+        {
+            return Result(decision: .exclude, reason: .osSensitiveRedacted)
+        }
         if !hasDigit.containsMatch(in: body) {
             return Result(decision: .exclude, reason: .noDigits)
         }
         let sanitized = futureOrConditional.replacingMatches(in: body, with: " ")
         let hasCompleted = completedGuard.containsMatch(in: sanitized)
+        if !hasCompleted
+            && (notificationGroupSummary.matchesFull(payload)
+                || (payloadLines.count >= 2
+                    && payloadLines.last.map { notificationGroupSummary.matchesFull($0) } == true
+                    && !currencyMarker.containsMatch(in: payload)))
+        {
+            return Result(decision: .exclude, reason: .notificationGroupSummary)
+        }
         let isGamingSpam =
             gamingSpamCue.containsMatch(in: body)
             && !debitCompleted.containsMatch(in: sanitized)
@@ -168,6 +226,14 @@ nonisolated enum SmsPrefilter {
         }
         return Result(decision: .pass, reason: .eligible)
     }
+
+    private static func payloadWithoutAppHeader(_ body: String) -> String {
+        let stripped = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let firstMatch = leadingAppHeader.firstMatch(in: stripped) else {
+            return stripped
+        }
+        return String(stripped[firstMatch.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 nonisolated private struct RegexPattern: @unchecked Sendable {
@@ -183,6 +249,22 @@ nonisolated private struct RegexPattern: @unchecked Sendable {
     func containsMatch(in value: String) -> Bool {
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         return expression.firstMatch(in: value, range: range) != nil
+    }
+
+    func matchesFull(_ value: String) -> Bool {
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        guard let match = expression.firstMatch(in: value, range: range) else {
+            return false
+        }
+        return match.range == range
+    }
+
+    func firstMatch(in value: String) -> Range<String.Index>? {
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        guard let match = expression.firstMatch(in: value, range: range) else {
+            return nil
+        }
+        return Range(match.range, in: value)
     }
 
     func replacingMatches(in value: String, with template: String) -> String {

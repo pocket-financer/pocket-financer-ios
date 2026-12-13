@@ -15,11 +15,11 @@ nonisolated struct SmsExtractedTransaction: Codable, Equatable, Sendable {
     let minorUnits: Int64
     let currency: String
     let direction: SmsExtractorDirection
-    let accountReference: String
+    let accountReference: String?
     let counterparty: String?
     let amountSpan: UnicodeScalarSpan
     let directionSpan: UnicodeScalarSpan
-    let accountSpan: UnicodeScalarSpan
+    let accountSpan: UnicodeScalarSpan?
     let counterpartySpan: UnicodeScalarSpan?
 }
 

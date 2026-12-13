@@ -13,9 +13,7 @@ enum PrimaryCurrencySettings {
     nonisolated static let key = "primaryCurrencyCode"
     nonisolated static let confirmationKey = "primaryCurrencyConfirmed"
     nonisolated static let defaultCode = "INR"
-    nonisolated static let supportedCodes = [
-        "AED", "AUD", "CAD", "CHF", "EUR", "GBP", "INR", "JPY", "SGD", "USD",
-    ]
+    nonisolated static let supportedCodes = CurrencyProfileRegistry.scales.keys.sorted()
 
     nonisolated static func normalizedSupportedCode(_ rawCode: String?) -> String? {
         guard

@@ -208,11 +208,11 @@ nonisolated struct SmsReviewProposal: Equatable, Sendable {
     var amountMinorUnits: Int64
     var currency: String
     var direction: String
-    var accountReference: String
+    var accountReference: String?
     var counterparty: String?
     var amountSpan: UnicodeScalarSpan
     var directionSpan: UnicodeScalarSpan?
-    var accountSpan: UnicodeScalarSpan
+    var accountSpan: UnicodeScalarSpan?
     var counterpartySpan: UnicodeScalarSpan?
     let receiptTimestamp: Date
     var accountStatus: String
@@ -253,11 +253,10 @@ nonisolated enum SmsReviewProjection {
             CurrencyProfileRegistry.scales[currency] != nil,
             let direction = semantic["direction"] as? String,
             ["debit", "credit"].contains(direction),
-            let accountReference = semantic["account_reference"] as? String,
+            let accountReference = nullableString(semantic, key: "account_reference"),
             let evidence = semantic["evidence"] as? [String: Any],
             let amountSpan = span(evidence["amount"], source: source),
             let directionSpan = span(evidence["direction"], source: source),
-            let accountSpan = span(evidence["account"], source: source),
             let receipt = root["receipt_timestamp"] as? [String: Any],
             receipt["read_only"] as? Bool == true,
             let receiptProvenance = receipt["provenance"] as? String,
@@ -265,17 +264,34 @@ nonisolated enum SmsReviewProjection {
             let epochMilliseconds = exactInt64(receipt["epoch_ms"]),
             epochMilliseconds >= 0
         else { return nil }
+        let accountSpan = span(evidence["account"], source: source)
+        guard (accountReference == nil) == (accountSpan == nil) else { return nil }
         let counterparty = semantic["counterparty"] as? String
         let counterpartySpan = span(evidence["counterparty"], source: source)
         guard (counterparty == nil) == (counterpartySpan == nil) else { return nil }
+        let accountValid: Bool =
+            if let accountReference, let accountSpan {
+                SmsExtractorNormalizer.normalizeGroundedAccount(
+                    declared: accountReference,
+                    span: accountSpan,
+                    source: source
+                ) != nil
+                    || SmsExtractorNormalizer.normalizeAccount(accountSpan.text)
+                        == SmsExtractorNormalizer.normalizeAccount(accountReference)
+            } else {
+                true
+            }
         guard
             (try? SmsExtractorNormalizer.minorUnits(
                 evidenceText: amountSpan.text,
                 currency: currency
             )) == amount,
-            SmsExtractorNormalizer.directionGrounded(direction: direction, text: directionSpan.text),
-            SmsExtractorNormalizer.normalizeAccount(accountSpan.text)
-                == SmsExtractorNormalizer.normalizeAccount(accountReference),
+            SmsExtractorNormalizer.directionGrounded(
+                direction: direction,
+                text: directionSpan.text,
+                source: source
+            ),
+            accountValid,
             counterparty == nil
                 || SmsExtractorNormalizer.normalizeCounterparty(
                     counterpartySpan?.text ?? ""
@@ -291,7 +307,11 @@ nonisolated enum SmsReviewProjection {
             let accountIDField = nullableString(account, key: "account_id"),
             let normalizedReferenceField = nullableString(account, key: "normalized_reference"),
             let matchedAliasHashField = nullableString(account, key: "matched_alias_hash"),
-            account["provenance"] as? String == "pocketfinancer.account-resolution-profile/1",
+            let provenance = account["provenance"] as? String,
+            [
+                "pocketfinancer.account-resolution-profile/1",
+                "pocketfinancer.account-resolution-profile/2",
+            ].contains(provenance),
             let idempotencyKey = duplicate["idempotency_key"] as? String,
             !idempotencyKey.isEmpty,
             let sourceEventKey = duplicate["source_event_key"] as? String,
@@ -300,18 +320,30 @@ nonisolated enum SmsReviewProjection {
             isSHA256(transactionFingerprint)
         else { return nil }
         guard
-            ["unresolved", "ambiguous", "uniquely_resolved"].contains(accountStatus),
+            ["missing", "unresolved", "ambiguous", "uniquely_resolved"].contains(accountStatus),
             ["clear", "possible_duplicate", "already_persisted"].contains(duplicateStatus)
         else { return nil }
         let resolvedAccountID = accountIDField.flatMap(UUID.init(uuidString:))
-        guard let normalizedSemanticAccount = SmsExtractorNormalizer.normalizeAccount(accountReference)
-        else { return nil }
-        let semanticAliasKey =
-            normalizedSemanticAccount.contains("@")
-            ? "vpa:\(normalizedSemanticAccount)"
-            : "suffix:\(normalizedSemanticAccount)"
-        guard normalizedReferenceField == semanticAliasKey else { return nil }
+        let semanticAliasKey: String? =
+            if let accountReference {
+                SmsExtractorNormalizer.normalizedAliasKey(for: accountReference)
+                    ?? (accountReference.contains("@")
+                        ? "vpa:\(accountReference)" : "suffix:\(accountReference)")
+            } else {
+                nil
+            }
+        if let semanticAliasKey {
+            guard normalizedReferenceField == semanticAliasKey else { return nil }
+        }
         switch accountStatus {
+        case "missing":
+            guard
+                accountReference == nil,
+                accountMatchCount == 0,
+                accountIDField == nil,
+                normalizedReferenceField == nil,
+                matchedAliasHashField == nil
+            else { return nil }
         case "unresolved":
             guard
                 accountMatchCount == 0,
@@ -325,12 +357,15 @@ nonisolated enum SmsReviewProjection {
                 matchedAliasHashField == nil
             else { return nil }
         case "uniquely_resolved":
+            let expectedHashKey = semanticAliasKey ?? normalizedReferenceField
             guard
                 accountMatchCount == 1,
                 resolvedAccountID != nil,
-                normalizedReferenceField?.isEmpty == false,
+                let expectedHashKey,
+                !expectedHashKey.isEmpty,
+                normalizedReferenceField == expectedHashKey,
                 isSHA256(matchedAliasHashField),
-                matchedAliasHashField == CanonicalJSON.sha256(semanticAliasKey)
+                matchedAliasHashField == CanonicalJSON.sha256(expectedHashKey)
             else { return nil }
         default:
             return nil
@@ -411,7 +446,8 @@ nonisolated enum SmsReviewProjection {
                     guard
                         SmsExtractorNormalizer.directionGrounded(
                             direction: correction.newValue,
-                            text: verified.text
+                            text: verified.text,
+                            source: source
                         )
                     else { throw SmsProcessingStoreError.invalidCommand }
                     result.direction = correction.newValue
@@ -429,8 +465,11 @@ nonisolated enum SmsReviewProjection {
                 }
                 let verified = try verifySpan(rawEvidence, source: source)
                 guard
-                    let account = SmsExtractorNormalizer.normalizeAccount(verified.text),
-                    account == SmsExtractorNormalizer.normalizeAccount(correction.newValue)
+                    let account = SmsExtractorNormalizer.normalizeGroundedAccount(
+                        declared: correction.newValue,
+                        span: verified,
+                        source: source
+                    )
                 else { throw SmsProcessingStoreError.invalidCommand }
                 result.accountReference = account
                 result.accountSpan = verified
@@ -568,7 +607,8 @@ nonisolated enum SmsReviewProjection {
                 guard
                     SmsExtractorNormalizer.directionGrounded(
                         direction: parsedDirection.rawValue,
-                        text: verified.text
+                        text: verified.text,
+                        source: source
                     )
                 else { throw SmsProcessingStoreError.invalidCommand }
                 direction = parsedDirection
@@ -585,7 +625,8 @@ nonisolated enum SmsReviewProjection {
                 guard
                     SmsExtractorNormalizer.directionGrounded(
                         direction: baseDirection.rawValue,
-                        text: baseSpan.text
+                        text: baseSpan.text,
+                        source: source
                     )
                 else { throw SmsProcessingStoreError.invalidCommand }
             }
@@ -607,8 +648,11 @@ nonisolated enum SmsReviewProjection {
                 }
                 let verified = try verifySpan(rawEvidence, source: source)
                 guard
-                    let normalized = SmsExtractorNormalizer.normalizeAccount(verified.text),
-                    normalized == SmsExtractorNormalizer.normalizeAccount(accountCorrection.newValue)
+                    let normalized = SmsExtractorNormalizer.normalizeGroundedAccount(
+                        declared: accountCorrection.newValue,
+                        span: verified,
+                        source: source
+                    )
                 else { throw SmsProcessingStoreError.invalidCommand }
                 accountReference = normalized
                 accountSpan = verified
@@ -708,15 +752,19 @@ nonisolated enum SmsReviewProjection {
                 originatingStage: "normalization",
                 origin: .slm
             ),
-            SmsReviewPartialField(
-                field: .account,
-                sourceSpan: transaction.accountSpan,
-                normalizedValue: .account(transaction.accountReference),
-                validationState: .valid,
-                originatingStage: "normalization",
-                origin: .slm
-            ),
         ]
+        if let accountReference = transaction.accountReference, let accountSpan = transaction.accountSpan {
+            fields.append(
+                SmsReviewPartialField(
+                    field: .account,
+                    sourceSpan: accountSpan,
+                    normalizedValue: .account(accountReference),
+                    validationState: .valid,
+                    originatingStage: "normalization",
+                    origin: .slm
+                )
+            )
+        }
         if let counterparty = transaction.counterparty, let counterpartySpan = transaction.counterpartySpan {
             fields.append(
                 SmsReviewPartialField(
@@ -1005,14 +1053,16 @@ nonisolated enum SmsReviewProjection {
                     origin: .slm
                 )
             }
-            slmFields[.account] = SmsReviewPartialField(
-                field: .account,
-                sourceSpan: proposal.accountSpan,
-                normalizedValue: .account(proposal.accountReference),
-                validationState: .valid,
-                originatingStage: "normalization",
-                origin: .slm
-            )
+            if let accountReference = proposal.accountReference, let accountSpan = proposal.accountSpan {
+                slmFields[.account] = SmsReviewPartialField(
+                    field: .account,
+                    sourceSpan: accountSpan,
+                    normalizedValue: .account(accountReference),
+                    validationState: .valid,
+                    originatingStage: "normalization",
+                    origin: .slm
+                )
+            }
             if let counterparty = proposal.counterparty, let counterpartySpan = proposal.counterpartySpan {
                 slmFields[.counterparty] = SmsReviewPartialField(
                     field: .counterparty,

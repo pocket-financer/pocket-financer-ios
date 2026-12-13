@@ -152,7 +152,7 @@ struct TransactionsView: View {
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Merchant, amount, account…"
+                prompt: "Counterparty, amount, account…"
             )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1015,13 +1015,14 @@ extension Transaction {
         let merchantNeedsReview =
             merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || merchant.localizedCaseInsensitiveCompare("Unknown Merchant") == .orderedSame
+            || merchant.localizedCaseInsensitiveCompare("Unknown Counterparty") == .orderedSame
         let dateNeedsReview = dateEvidenceText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
 
         return switch (merchantNeedsReview, dateNeedsReview) {
         case (true, true):
-            "Model merchant and date outputs were empty; receipt time was used"
+            "Model counterparty and date outputs were empty; receipt time was used"
         case (true, false):
-            "Model merchant or counterparty output was empty"
+            "Model counterparty output was empty"
         case (false, true):
             "Model date output was empty; the SMS receipt time was used"
         case (false, false):

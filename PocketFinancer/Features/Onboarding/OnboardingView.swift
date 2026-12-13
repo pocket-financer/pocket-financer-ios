@@ -66,34 +66,42 @@ struct OnboardingView: View {
                     symbol: "command",
                     title: "Connect with Shortcuts",
                     subtitle:
-                        "iOS requires you to create the Message automation. "
-                        + "Pocket Financer cannot install or read it silently.",
+                        "Capture Apple Pay taps, iOS 26 banking/UPI app notifications, or optional Bank SMS "
+                        + "via personal Shortcuts automations.",
                     tint: DirectionBColor.vermilion
                 ) {
                     VStack(alignment: .leading, spacing: 14) {
-                        AutomationStep(number: 1, text: "Open Shortcuts and create a personal Message automation.")
+                        AutomationStep(
+                            number: 1,
+                            text:
+                                "Apple Pay (Instant): Shortcuts → Transaction trigger → Import Wallet Transaction "
+                                + "(Amount, Counterparty / Merchant, Card or Pass)."
+                        )
                         AutomationStep(
                             number: 2,
                             text:
-                                "Use a Message Contains text filter for your bank alerts (such as debited or Rs). "
-                                + "Do not add a Sender condition."
+                                "iOS 26 App Notifications: Shortcuts → Notification trigger for your bank, wallet, "
+                                + "or UPI apps → Import Transaction Alert (Body, Notification Title, Source App)."
                         )
                         AutomationStep(
                             number: 3,
                             text:
-                                "Add Import Transaction Alert. Set Message Body to the incoming message’s "
-                                + "Content property once; do not add a second Shortcut Input variable."
+                                "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / $) → "
+                                + "Import Transaction Alert (Shortcut Input → Content)."
                         )
-                        AutomationStep(number: 4, text: "Choose automatic execution when iOS offers it.")
+                        AutomationStep(number: 4, text: "Choose Run Immediately when iOS offers it.")
 
                         ShortcutsLink()
                             .shortcutsLinkStyle(.automaticOutline)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 4)
 
-                        Text("You can finish setup later. Manual alert import always remains available.")
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
+                        Text(
+                            "You can finish setup later in Settings → Automation Setup. "
+                                + "Manual + entry is always ready."
+                        )
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                     }
                     .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                 }

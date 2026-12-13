@@ -29,6 +29,7 @@ struct UnifiedGroundedEditorSheet: View {
     @State private var draft: GroundedEditorDraft?
     @State private var loading = true
     @State private var saving = false
+    @State private var dismissedMergeBanner = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -143,6 +144,14 @@ struct UnifiedGroundedEditorSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 contextBanner
+                if let details = reviewDetails,
+                    !details.duplicateMatches.isEmpty,
+                    !dismissedMergeBanner,
+                    details.duplicateStatus == "possible_delayed_duplicate"
+                        || details.duplicateStatus == "possible_duplicate"
+                {
+                    duplicateMergeBanner(details: details)
+                }
                 fieldSelectorSection(currentDraft)
                 if currentDraft.hasSourceTokens {
                     sourceWordChipsSection(currentDraft)
@@ -216,6 +225,9 @@ struct UnifiedGroundedEditorSheet: View {
 
     private var reviewReasonSummary: String {
         guard let details = reviewDetails else { return "Confirm extracted details locally." }
+        if details.duplicateStatus == "possible_delayed_duplicate" {
+            return "Possible delayed cross-channel match — merge or keep separate."
+        }
         if details.duplicateStatus == "possible_duplicate"
             || details.reasonCodes.contains("duplicate_possible")
         {
@@ -225,6 +237,91 @@ struct UnifiedGroundedEditorSheet: View {
             return AlertProcessingDiagnostics.presentation(for: firstCode).title
         }
         return "Confirm or ground fields in the source alert."
+    }
+
+    @ViewBuilder
+    private func duplicateMergeBanner(details: SmsReviewDetails) -> some View {
+        if let match = details.duplicateMatches.first {
+            let formattedAmount = CurrencyFormatter.string(
+                minorUnits: match.amountMinorUnits,
+                currencyCode: match.currencyCode
+            )
+            let timeText = match.occurredAt.formatted(date: .omitted, time: .shortened)
+            let isDelayed = details.duplicateStatus == "possible_delayed_duplicate"
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.merge")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DirectionBColor.amber)
+                    Text(isDelayed ? "POSSIBLE DELAYED MATCH" : "POSSIBLE DUPLICATE MATCH")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.amber)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(formattedAmount) · \(match.merchant)")
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    Text(
+                        "\(timeText) · \(match.accountLabel ?? "Unassigned")"
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        mergeWithCandidate(match.id)
+                    } label: {
+                        Text("Same Transaction (Merge)")
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(DirectionBColor.canvas)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                DirectionBColor.inkPrimary,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(saving)
+                    .accessibilityIdentifier("review-merge-candidate-button")
+
+                    Button {
+                        dismissedMergeBanner = true
+                    } label: {
+                        Text("Save as Separate")
+                            .font(DirectionBFont.monoSmall)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                DirectionBColor.surface,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                                    .strokeBorder(DirectionBColor.ruleStrong, lineWidth: DirectionBRadius.hairline)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(saving)
+                    .accessibilityIdentifier("review-keep-separate-button")
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                DirectionBColor.amberSoft,
+                in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                    .strokeBorder(DirectionBColor.amber, lineWidth: DirectionBRadius.hairline)
+            )
+            .accessibilityIdentifier("review-duplicate-merge-banner")
+        }
     }
 
     private func fieldSelectorSection(_ currentDraft: GroundedEditorDraft) -> some View {
@@ -423,11 +520,11 @@ struct UnifiedGroundedEditorSheet: View {
             if currentDraft.isManualFallbackExpanded {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("MERCHANT")
+                        Text("COUNTERPARTY")
                             .font(DirectionBFont.monoEyebrow)
                             .foregroundStyle(DirectionBColor.inkMuted)
                         TextField(
-                            "Merchant name",
+                            "Counterparty name",
                             text: binding(\.customMerchant, default: currentDraft.customMerchant)
                         )
                         .focused($focusedInput, equals: .merchant)
@@ -804,6 +901,30 @@ struct UnifiedGroundedEditorSheet: View {
         }
     }
 
+    private func mergeWithCandidate(_ candidateTransactionID: UUID) {
+        guard !saving else { return }
+        guard case .review(let reviewCase, _, let onFinished) = entryPoint, let details = reviewDetails else {
+            return
+        }
+        saving = true
+        let container = modelContext.container
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                _ = try await SmsProcessingStore.shared(for: container)
+                    .mergeReviewCaseWithTransaction(
+                        reviewCaseID: reviewCase.id,
+                        targetTransactionID: candidateTransactionID,
+                        expectedRevision: details.reviewRevision
+                    )
+                onFinished()
+                dismiss()
+            } catch {
+                errorMessage = "Could not merge with the existing transaction. Please try again."
+            }
+        }
+    }
+
     private func submitReview(_ currentDraft: GroundedEditorDraft) {
         guard !saving else { return }
         guard case .review(let reviewCase, _, let onFinished) = entryPoint, let details = reviewDetails else {
@@ -1038,7 +1159,7 @@ struct UnifiedGroundedEditorSheet: View {
         case .missingDirection:
             "Tap a direction word or choose Debit / Credit."
         case .missingMerchant:
-            "Tap merchant words or enter a merchant name."
+            "Tap counterparty words or enter a counterparty name."
         case .missingAccount:
             "Select a saved account or provide a name for a new account."
         case .invalidNewAccountSuffix:

@@ -28,7 +28,7 @@ struct StructuralSmsAnalyzer: Sendable {
         let sourceHash = CanonicalJSON.sha256(source)
         let identity = [
             operationID.uuidString.lowercased(), sourceHash,
-            configurationHash, "pocketfinancer.structural-sms-analyzer/2",
+            configurationHash, "pocketfinancer.structural-alert-analyzer/3",
         ].joined(separator: "\0")
         let analysisID = String(CanonicalJSON.sha256(identity).prefix(24))
         let structuralView = SmsStructuralView(source)
@@ -100,22 +100,41 @@ struct StructuralSmsAnalyzer: Sendable {
             }
         }
 
+        let allISOCodes = CurrencyProfileRegistry.scales.keys.sorted().joined(separator: "|")
+        let moneyNumberExpr =
+            #"(?:\d{1,3}(?:\.\d{3})+,\d{1,3}|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:[.,]\d{1,3})?|\d{1,3}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d{1,3})?"#
+        let markerPattern =
+            #"(?:AU\$|CA\$|HK\$|NZ\$|NT\$|A\$|C\$|S\$|R\$|Rs\.?|INR|Fr\.?|RM|₹|€|£|¥|₪|₩|₱|฿|₺|₫|zł|\$|kr)"#
         let moneyPattern =
-            #"(?<![A-Za-z])(?:(?<code>AED|AUD|CAD|CHF|EUR|GBP|INR|JPY|SGD|USD)|(?<marker>₹|Rs\.?|INR))\s*[:.-]?\s*(?<number>(?:\d{1,3}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?)"#
+            #"(?<![A-Za-z])(?:(?<code>"# + allISOCodes + #")|(?<marker>"# + markerPattern
+            + #"))\s*[:.-]?\s*(?<number>"# + moneyNumberExpr + #")"#
         let regexMatches = structuralView.matches(moneyPattern)
         for match in regexMatches {
             guard
                 let evidence = match.evidence(),
-                let number = match.normalizedGroup("number")
+                let rawNumber = match.normalizedGroup("number")
             else { continue }
             let explicitCode = match.normalizedGroup("code")
-            let currency = explicitCode?.uppercased() ?? primaryCurrency
-            let provenance =
-                explicitCode == nil
-                ? "explicit_unambiguous_symbol_or_marker" : "explicit_code"
+            let rawMarker = match.normalizedGroup("marker")
+            let currency =
+                explicitCode?.uppercased()
+                ?? CurrencyProfileRegistry.detectCurrencyCode(
+                    in: rawMarker ?? evidence.text,
+                    primaryCurrency: primaryCurrency
+                )
             guard
+                let currency,
+                let scale = CurrencyProfileRegistry.scales[currency],
+                let normalizedDecimal = CurrencyProfileRegistry.normalizeDecimalNumber(
+                    rawNumber,
+                    scale: scale
+                ),
                 let money = CurrencyProfileRegistry.parse(
-                    number: number, currency: currency, provenance: provenance
+                    number: normalizedDecimal,
+                    currency: currency,
+                    provenance: explicitCode == nil
+                        ? "explicit_unambiguous_symbol_or_marker"
+                        : "explicit_code"
                 )
             else { continue }
             let value = [
@@ -266,8 +285,10 @@ struct StructuralSmsAnalyzer: Sendable {
             candidates: candidates,
             cues: cues
         )
+        let referenceIDs = extractReferenceIDs(structuralView: structuralView)
+        let embeddedTimestamps = extractEmbeddedTimestamps(structuralView: structuralView)
         return SmsAnalysis(
-            contract: "pocketfinancer.sms-analysis/2",
+            contract: "pocketfinancer.alert-analysis/3",
             analysisID: analysisID,
             configurationHash: configurationHash,
             sourceHash: sourceHash,
@@ -286,8 +307,262 @@ struct StructuralSmsAnalyzer: Sendable {
             sourceTimestampEpochMilliseconds: sourceTimestampEpochMilliseconds,
             sourceTimestampProvenance: sourceTimestampProvenance,
             unicodeDatabaseVersion: "14.0.0",
-            clauseAnnotations: annotations
+            clauseAnnotations: annotations,
+            referenceIDs: referenceIDs,
+            embeddedTimestamps: embeddedTimestamps
         )
+    }
+
+    private nonisolated func extractReferenceIDs(structuralView: SmsStructuralView) -> [SmsReferenceID] {
+        var items: [SmsReferenceID] = []
+        var seen = Set<String>()
+        let labeledPattern =
+            #"\b(?<label>upi\s*ref(?:\s*no\.?)?|utr(?:\s*no\.?)?|rrn|"#
+            + #"imps\s*ref(?:\s*no\.?)?|neft\s*ref(?:\s*no\.?)?|"#
+            + #"txn\s*(?:id|no\.?|ref)|transaction\s*(?:id|ref|no\.?)|"#
+            + #"ref(?:erence)?(?:\s*(?:no\.?|id|#))?)"#
+            + #"\s*(?::|#|-|\bis\b)?\s*(?<value>[A-Z0-9]{6,32})\b"#
+        for match in structuralView.matches(labeledPattern) {
+            guard
+                let valueEvidence = match.evidence(group: "value"),
+                let label = match.normalizedGroup("label")
+            else { continue }
+            let rawValue = valueEvidence.text
+            guard rawValue.unicodeScalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) else {
+                continue
+            }
+            let normalizedValue = rawValue.uppercased()
+            let refType: String =
+                if normalizedValue.count == 12,
+                    normalizedValue.allSatisfy(\.isASCII),
+                    normalizedValue.allSatisfy(\.isNumber)
+                {
+                    "utr_12d"
+                } else if label.contains("rrn") {
+                    "rrn"
+                } else if label.contains("txn") || label.contains("transaction") {
+                    "txn_id"
+                } else {
+                    "ref_no"
+                }
+            let key = "\(valueEvidence.startCharacter):\(valueEvidence.endCharacter):\(normalizedValue)"
+            if seen.insert(key).inserted {
+                items.append(SmsReferenceID(refType: refType, value: normalizedValue, evidence: valueEvidence))
+            }
+        }
+        let slashUTRPattern = #"\b(?:upi|imps)\s*[/:]\s*(?<value>\d{12})\b"#
+        for match in structuralView.matches(slashUTRPattern) {
+            guard let valueEvidence = match.evidence(group: "value") else { continue }
+            let normalizedValue = valueEvidence.text
+            let key = "\(valueEvidence.startCharacter):\(valueEvidence.endCharacter):\(normalizedValue)"
+            if seen.insert(key).inserted {
+                items.append(SmsReferenceID(refType: "utr_12d", value: normalizedValue, evidence: valueEvidence))
+            }
+        }
+        items.sort {
+            if $0.evidence.startCharacter != $1.evidence.startCharacter {
+                return $0.evidence.startCharacter < $1.evidence.startCharacter
+            }
+            return $0.evidence.endCharacter < $1.evidence.endCharacter
+        }
+        return items
+    }
+
+    private nonisolated func extractEmbeddedTimestamps(
+        structuralView: SmsStructuralView
+    ) -> [SmsEmbeddedTimestamp] {
+        var items: [SmsEmbeddedTimestamp] = []
+        var covered: [(start: Int, end: Int)] = []
+        func appendItem(
+            _ evidence: SmsEvidenceSpan,
+            normalizedISO: String,
+            epochMs: Int64?,
+            precision: String
+        ) {
+            guard
+                !covered.contains(where: {
+                    evidence.startCharacter < $0.end && evidence.endCharacter > $0.start
+                })
+            else { return }
+            covered.append((evidence.startCharacter, evidence.endCharacter))
+            items.append(
+                SmsEmbeddedTimestamp(
+                    rawText: evidence.text,
+                    normalizedISO: normalizedISO,
+                    epochMs: epochMs,
+                    precision: precision,
+                    evidence: evidence
+                )
+            )
+        }
+        let monthMap: [String: Int] = [
+            "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+            "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+            "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+            "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+        ]
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let isoFmt = ISO8601DateFormatter()
+        isoFmt.formatOptions = [.withInternetDateTime]
+
+        let isoPattern =
+            #"\b(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})[T ](?<H>\d{2}):(?<M>\d{2})(?::(?<S>\d{2}))?(?<tz>Z|[+-]\d{2}:?\d{2})?\b"#
+        for match in structuralView.matches(isoPattern) {
+            guard let ev = match.evidence(),
+                let year = match.normalizedGroup("y").flatMap(Int.init),
+                let month = match.normalizedGroup("m").flatMap(Int.init),
+                let day = match.normalizedGroup("d").flatMap(Int.init),
+                let hour = match.normalizedGroup("H").flatMap(Int.init),
+                let minute = match.normalizedGroup("M").flatMap(Int.init)
+            else { continue }
+            let second = match.normalizedGroup("S").flatMap(Int.init) ?? 0
+            let tzString = match.normalizedGroup("tz")
+            let tz: TimeZone = {
+                guard let tzString, tzString.uppercased() != "Z" else {
+                    return TimeZone(secondsFromGMT: 0)!
+                }
+                let compact = tzString.replacingOccurrences(of: ":", with: "")
+                guard compact.count == 5,
+                    let hours = Int(compact.dropFirst().prefix(2)),
+                    let mins = Int(compact.dropFirst(3).prefix(2))
+                else { return TimeZone(secondsFromGMT: 0)! }
+                let sign = compact.hasPrefix("-") ? -1 : 1
+                return TimeZone(secondsFromGMT: sign * (hours * 3600 + mins * 60))
+                    ?? TimeZone(secondsFromGMT: 0)!
+            }()
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = tz
+            var comps = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+            comps.timeZone = tz
+            guard comps.isValidDate(in: cal), let date = cal.date(from: comps) else { continue }
+            let epochMs = Int64((date.timeIntervalSince1970 * 1_000).rounded(.towardZero))
+            let fmt = ISO8601DateFormatter()
+            fmt.timeZone = tz
+            fmt.formatOptions = [.withInternetDateTime]
+            appendItem(ev, normalizedISO: fmt.string(from: date), epochMs: epochMs, precision: "datetime")
+        }
+
+        let monGroup =
+            #"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"#
+        let datetimePatterns = [
+            #"\b(?<d>\d{1,2})[/-](?<m>\d{1,2})[/-](?<y>\d{2,4})(?:,?\s+|\s+at\s+)(?<H>\d{1,2}):(?<M>\d{2})(?::(?<S>\d{2}))?(?:\s*(?<ampm>am|pm))?\b"#,
+            #"\b(?<d>\d{1,2})[-\s](?<mon>"# + monGroup
+                + #")[-\s](?<y>\d{2,4})(?:,?\s+|\s+at\s+)(?<H>\d{1,2}):(?<M>\d{2})(?::(?<S>\d{2}))?(?:\s*(?<ampm>am|pm))?\b"#,
+            #"\b(?<mon>"# + monGroup
+                + #")\s+(?<d>\d{1,2}),\s*(?<y>\d{4})(?:,?\s+|\s+at\s+)(?<H>\d{1,2}):(?<M>\d{2})(?::(?<S>\d{2}))?(?:\s*(?<ampm>am|pm))?\b"#,
+        ]
+        for pattern in datetimePatterns {
+            for match in structuralView.matches(pattern) {
+                guard let ev = match.evidence(),
+                    let yRaw = match.normalizedGroup("y"),
+                    let yInt = Int(yRaw),
+                    let day = match.normalizedGroup("d").flatMap(Int.init),
+                    let rawHour = match.normalizedGroup("H").flatMap(Int.init),
+                    let minute = match.normalizedGroup("M").flatMap(Int.init)
+                else { continue }
+                let year = yRaw.count == 2 ? (yInt < 70 ? 2000 + yInt : 1900 + yInt) : yInt
+                let month =
+                    match.normalizedGroup("mon").flatMap { monthMap[$0.lowercased()] }
+                    ?? match.normalizedGroup("m").flatMap(Int.init)
+                guard let month else { continue }
+                let hour = Self.normalizedHour(rawHour, ampm: match.normalizedGroup("ampm"))
+                let second = match.normalizedGroup("S").flatMap(Int.init) ?? 0
+                guard let hour, (0...59).contains(minute), (0...59).contains(second) else { continue }
+                let comps = DateComponents(
+                    year: year, month: month, day: day, hour: hour, minute: minute, second: second
+                )
+                guard comps.isValidDate(in: utcCalendar), let date = utcCalendar.date(from: comps) else {
+                    continue
+                }
+                let epochMs = Int64((date.timeIntervalSince1970 * 1_000).rounded(.towardZero))
+                appendItem(ev, normalizedISO: isoFmt.string(from: date), epochMs: epochMs, precision: "datetime")
+            }
+        }
+
+        let timeOnlyAt =
+            #"(?:\b(?:at|time)\s*[: ]?|@\s*)(?<time>(?<H>\d{1,2}):(?<M>\d{2})(?::(?<S>\d{2}))?(?:\s*(?<ampm>am|pm))?)\b"#
+        for match in structuralView.matches(timeOnlyAt) {
+            guard let ev = match.evidence(group: "time"),
+                let rawHour = match.normalizedGroup("H").flatMap(Int.init),
+                let minute = match.normalizedGroup("M").flatMap(Int.init),
+                let hour = Self.normalizedHour(rawHour, ampm: match.normalizedGroup("ampm"))
+            else { continue }
+            let second = match.normalizedGroup("S").flatMap(Int.init) ?? 0
+            guard (0...23).contains(hour), (0...59).contains(minute), (0...59).contains(second) else {
+                continue
+            }
+            appendItem(
+                ev,
+                normalizedISO: String(format: "%02d:%02d:%02d", hour, minute, second),
+                epochMs: nil,
+                precision: "time_only"
+            )
+        }
+
+        let timeOnlyHMS = #"\b(?<H>\d{1,2}):(?<M>\d{2}):(?<S>\d{2})(?:\s*(?<ampm>am|pm))?\b"#
+        for match in structuralView.matches(timeOnlyHMS) {
+            guard let ev = match.evidence(),
+                let rawHour = match.normalizedGroup("H").flatMap(Int.init),
+                let minute = match.normalizedGroup("M").flatMap(Int.init),
+                let second = match.normalizedGroup("S").flatMap(Int.init),
+                let hour = Self.normalizedHour(rawHour, ampm: match.normalizedGroup("ampm")),
+                (0...23).contains(hour), (0...59).contains(minute), (0...59).contains(second)
+            else { continue }
+            appendItem(
+                ev,
+                normalizedISO: String(format: "%02d:%02d:%02d", hour, minute, second),
+                epochMs: nil,
+                precision: "time_only"
+            )
+        }
+
+        let datePatterns = [
+            #"\b(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})\b"#,
+            #"\b(?<d>\d{1,2})[/-](?<m>\d{1,2})[/-](?<y>\d{2,4})\b"#,
+            #"\b(?<d>\d{1,2})[-\s](?<mon>"# + monGroup + #")[-\s](?<y>\d{2,4})\b"#,
+        ]
+        for pattern in datePatterns {
+            for match in structuralView.matches(pattern) {
+                guard let ev = match.evidence(),
+                    let yRaw = match.normalizedGroup("y"),
+                    let yInt = Int(yRaw),
+                    let d = match.normalizedGroup("d").flatMap(Int.init)
+                else { continue }
+                let year = yRaw.count == 2 ? (yInt < 70 ? 2000 + yInt : 1900 + yInt) : yInt
+                let month =
+                    match.normalizedGroup("mon").flatMap { monthMap[$0.lowercased()] }
+                    ?? match.normalizedGroup("m").flatMap(Int.init)
+                guard let month else { continue }
+                let comps = DateComponents(year: year, month: month, day: d)
+                guard comps.isValidDate(in: utcCalendar), utcCalendar.date(from: comps) != nil else {
+                    continue
+                }
+                appendItem(
+                    ev,
+                    normalizedISO: String(format: "%04d-%02d-%02d", year, month, d),
+                    epochMs: nil,
+                    precision: "date_only"
+                )
+            }
+        }
+
+        items.sort {
+            if $0.evidence.startCharacter != $1.evidence.startCharacter {
+                return $0.evidence.startCharacter < $1.evidence.startCharacter
+            }
+            return $0.evidence.endCharacter < $1.evidence.endCharacter
+        }
+        return items
+    }
+
+    private nonisolated static func normalizedHour(_ hour: Int, ampm: String?) -> Int? {
+        guard let ampm else { return hour }
+        guard (1...12).contains(hour) else { return nil }
+        if ampm.lowercased() == "am" {
+            return hour == 12 ? 0 : hour
+        }
+        return hour == 12 ? 12 : hour + 12
     }
 
     private nonisolated func scalarEvidence(

@@ -197,7 +197,11 @@ nonisolated struct SmsExtractorValidator {
 
         let normalized: SmsPartialNormalizedValue? =
             if let direction = SmsExtractorDirection(rawValue: declared),
-                SmsExtractorNormalizer.directionGrounded(direction: direction.rawValue, text: span.text)
+                SmsExtractorNormalizer.directionGrounded(
+                    direction: direction.rawValue,
+                    text: span.text,
+                    source: source
+                )
             {
                 .direction(direction)
             } else {
@@ -227,9 +231,11 @@ nonisolated struct SmsExtractorValidator {
         else { return nil }
 
         let normalized: SmsPartialNormalizedValue? =
-            if let normalizedAccount = SmsExtractorNormalizer.normalizeAccount(span.text),
-                SmsExtractorNormalizer.normalizeAccount(declared) == normalizedAccount
-            {
+            if let normalizedAccount = SmsExtractorNormalizer.normalizeGroundedAccount(
+                declared: declared,
+                span: span,
+                source: source
+            ) {
                 .account(normalizedAccount)
             } else {
                 nil
@@ -326,6 +332,47 @@ nonisolated struct SmsExtractorValidator {
         return (grounded, currency)
     }
 
+    private static let profileExplicitMarkers: [String: [String: [String]]] = [
+        "core-en": [
+            "AUD": ["a$", "au$"],
+            "BRL": ["r$"],
+            "CAD": ["c$", "ca$"],
+            "CHF": ["fr."],
+            "EUR": ["€"],
+            "GBP": ["£"],
+            "HKD": ["hk$"],
+            "ILS": ["₪"],
+            "INR": ["₹"],
+            "KRW": ["₩"],
+            "MYR": ["rm"],
+            "NZD": ["nz$"],
+            "PHP": ["₱"],
+            "PLN": ["zł"],
+            "SGD": ["s$"],
+            "THB": ["฿"],
+            "TRY": ["₺"],
+            "TWD": ["nt$"],
+            "VND": ["₫"],
+        ],
+        "india": [
+            "INR": ["₹", "rs", "rs.", "inr"]
+        ],
+    ]
+    private static let dollarCurrencies: Set<String> = ["USD", "AUD", "CAD", "SGD", "HKD", "NZD", "MXN", "TWD"]
+    private static let yenYuanCurrencies: Set<String> = ["JPY", "CNY"]
+    private static let kronaCurrencies: Set<String> = ["SEK", "NOK", "DKK"]
+
+    private static func markerPresent(in normalized: String, marker: String) -> Bool {
+        let folded = SmsExtractorNormalizer.frozenCaseFold(
+            marker.precomposedStringWithCompatibilityMapping
+        )
+        if !folded.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) {
+            return normalized.contains(folded)
+        }
+        let pattern = #"(?<!\p{L})"# + NSRegularExpression.escapedPattern(for: folded) + #"(?!\p{L})"#
+        return normalized.range(of: pattern, options: .regularExpression) != nil
+    }
+
     private func validateCurrencyGrounding(
         _ evidence: String,
         currency: String,
@@ -354,24 +401,41 @@ nonisolated struct SmsExtractorValidator {
             throw SmsExtractorValidationError.currencyInvalid
         }
         var markers = Set<String>()
-        if enabledProfiles.contains("core-en") {
-            if normalized.contains("€") { markers.insert("EUR") }
-            if normalized.contains("£") { markers.insert("GBP") }
-        }
-        if enabledProfiles.contains("india"),
-            normalized.contains("₹")
-                || normalized.range(
-                    of: #"(?<![a-z])(?:rs\.?|inr)(?![a-z])"#,
-                    options: .regularExpression
-                ) != nil
-        {
-            markers.insert("INR")
+        for profile in enabledProfiles {
+            guard let currencyMap = Self.profileExplicitMarkers[profile] else { continue }
+            for (code, profileMarkers) in currencyMap {
+                if profileMarkers.contains(where: { Self.markerPresent(in: normalized, marker: $0) }) {
+                    markers.insert(code)
+                }
+            }
         }
         if !markers.isEmpty, markers != Set([currency]) {
             throw SmsExtractorValidationError.currencyInvalid
         }
-        if codes.isEmpty, markers.isEmpty, currency != primaryCurrency {
-            throw SmsExtractorValidationError.currencyInvalid
+        if codes.isEmpty, markers.isEmpty {
+            if normalized.contains("$") {
+                let allowed = Self.dollarCurrencies.contains(primaryCurrency) ? primaryCurrency : "USD"
+                if currency != allowed {
+                    throw SmsExtractorValidationError.currencyInvalid
+                }
+                return
+            }
+            if normalized.contains("¥") {
+                let allowed = Self.yenYuanCurrencies.contains(primaryCurrency) ? primaryCurrency : "JPY"
+                if currency != allowed {
+                    throw SmsExtractorValidationError.currencyInvalid
+                }
+                return
+            }
+            if normalized.range(of: #"(?<!\p{L})kr(?!\p{L})"#, options: .regularExpression) != nil {
+                guard Self.kronaCurrencies.contains(primaryCurrency), currency == primaryCurrency else {
+                    throw SmsExtractorValidationError.currencyInvalid
+                }
+                return
+            }
+            if currency != primaryCurrency {
+                throw SmsExtractorValidationError.currencyInvalid
+            }
         }
     }
 
@@ -390,7 +454,13 @@ nonisolated struct SmsExtractorValidator {
             source: source,
             strictSpanCoordinates: strictSpanCoordinates
         )
-        guard SmsExtractorNormalizer.directionGrounded(direction: direction.rawValue, text: span.text) else {
+        guard
+            SmsExtractorNormalizer.directionGrounded(
+                direction: direction.rawValue,
+                text: span.text,
+                source: source
+            )
+        else {
             throw SmsExtractorValidationError.directionInvalid
         }
         return (direction, span)
@@ -400,14 +470,20 @@ nonisolated struct SmsExtractorValidator {
         _ raw: Any?,
         source: String,
         strictSpanCoordinates: Bool
-    ) throws -> (value: String, span: UnicodeScalarSpan) {
-        let (declared, span) = try resolveAccountField(
-            raw,
-            source: source,
-            strictSpanCoordinates: strictSpanCoordinates
-        )
-        guard let normalized = SmsExtractorNormalizer.normalizeAccount(span.text),
-            SmsExtractorNormalizer.normalizeAccount(declared) == normalized
+    ) throws -> (value: String?, span: UnicodeScalarSpan?) {
+        guard
+            let (declared, span) = try resolveAccountField(
+                raw,
+                source: source,
+                strictSpanCoordinates: strictSpanCoordinates
+            )
+        else { return (nil, nil) }
+        guard
+            let normalized = SmsExtractorNormalizer.normalizeGroundedAccount(
+                declared: declared,
+                span: span,
+                source: source
+            )
         else { throw SmsExtractorValidationError.accountInvalid }
         return (normalized, span)
     }
@@ -458,7 +534,8 @@ nonisolated struct SmsExtractorValidator {
         _ raw: Any?,
         source: String,
         strictSpanCoordinates: Bool
-    ) throws -> (declared: String, span: UnicodeScalarSpan) {
+    ) throws -> (declared: String, span: UnicodeScalarSpan)? {
+        guard let raw, !(raw is NSNull) else { return nil }
         guard let value = raw as? [String: Any],
             Set(value.keys) == Set(["reference", "evidence"]),
             let declared = value["reference"] as? String,

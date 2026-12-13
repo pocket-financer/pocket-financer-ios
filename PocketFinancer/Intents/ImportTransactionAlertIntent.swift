@@ -32,6 +32,9 @@ struct ImportTransactionAlertIntent: AppIntent {
     )
     var body: String
 
+    @Parameter(title: "Notification Title")
+    var title: String?
+
     @Parameter(title: "Sender")
     var sender: String?
 
@@ -47,8 +50,15 @@ struct ImportTransactionAlertIntent: AppIntent {
 
     init() {}
 
-    init(body: String, sender: String? = nil, receivedAt: Date? = nil, sourceApplication: String? = nil) {
+    init(
+        body: String,
+        title: String? = nil,
+        sender: String? = nil,
+        receivedAt: Date? = nil,
+        sourceApplication: String? = nil
+    ) {
         self.body = body
+        self.title = title
         self.sender = sender
         self.receivedAt = receivedAt
         self.sourceApplication = sourceApplication
@@ -57,6 +67,7 @@ struct ImportTransactionAlertIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let receipt = try await Self.execute(
             body: body,
+            title: title,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication
@@ -70,16 +81,20 @@ struct ImportTransactionAlertIntent: AppIntent {
     @MainActor
     static func execute(
         body: String,
+        title: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         defaults: UserDefaults = .standard,
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         },
         notificationClient: any DailySyncNotificationCenterClient = LiveUserNotificationCenterClient()
     ) async throws -> IngestionReceipt {
+        if AlertSourceIdentity.isSelfNotification(sourceApplication: sourceApplication) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredSelf)
+        }
         if AlertIngestionService.isEmptyBody(body) {
             return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
         }
@@ -92,6 +107,7 @@ struct ImportTransactionAlertIntent: AppIntent {
             case .instant where completedOnboarding && isCurrencyConfirmed:
                 let receipt = try await AlertIngestionService.ingestLive(
                     body: body,
+                    title: title,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
@@ -117,6 +133,7 @@ struct ImportTransactionAlertIntent: AppIntent {
                 let service = AlertIngestionService(context: context)
                 let receipt = try service.enqueue(
                     body: body,
+                    title: title,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
@@ -134,6 +151,7 @@ struct ImportTransactionAlertIntent: AppIntent {
             case .manual, .instant:
                 return try await AlertIngestionService.enqueueLive(
                     body: body,
+                    title: title,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,

@@ -341,10 +341,10 @@ final class DailySyncNotificationAndBatchTests: XCTestCase {
             openDatabase: { instantDB },
             notificationClient: instantClient
         )
-        XCTAssertEqual(validReceipt.disposition, .needsReview)
+        XCTAssertEqual(validReceipt.disposition, .imported)
         XCTAssertEqual(instantClient.addedRequests.count, 1)
         let body = instantClient.addedRequests[0].content.body
-        XCTAssertEqual(body, "1 alert saved for review locally.")
+        XCTAssertEqual(body, "1 alert saved locally.")
         XCTAssertFalse(body.contains("500"))
         XCTAssertFalse(body.contains("Demo Store"))
     }

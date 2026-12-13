@@ -71,8 +71,8 @@ jobs:
               if actual != expected:
                   sys.exit(f"SHA-256 mismatch for {rel}: {actual} != {expected}")
               checked += 1
-          if checked != 17:
-              sys.exit(f"Expected 17 bundled iOS SMS assets, found {checked}")
+          if checked != 18:
+              sys.exit(f"Expected 18 bundled iOS alert-pipeline assets, found {checked}")
           print(f"Verified {checked} bundled SMS contract assets against release-manifest.json.")
           PY
 

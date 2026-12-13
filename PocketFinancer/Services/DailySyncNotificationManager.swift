@@ -109,7 +109,7 @@ enum DailySyncNotificationManager {
                 body: "1 similar alert saved for duplicate review.",
                 categoryIdentifier: nil
             )
-        case .rejected, .queued, .alreadyProcessing, .processingIncomplete, .ignoredEmpty:
+        case .rejected, .queued, .alreadyProcessing, .processingIncomplete, .ignoredEmpty, .ignoredSelf:
             nil
         }
     }

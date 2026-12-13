@@ -423,7 +423,8 @@ final class SyncLiveActivityTests: XCTestCase {
         }
         XCTAssertEqual(finalState?.phase, .completed)
         XCTAssertEqual(finalState?.processedCount, 2)
-        XCTAssertEqual(finalState?.needsReviewCount, 1)
+        XCTAssertEqual(finalState?.importedCount, 1)
+        XCTAssertEqual(finalState?.needsReviewCount, 0)
         XCTAssertEqual(finalState?.remainingCount, 0)
         XCTAssertEqual(dismissal, .after(SyncLiveActivityManager.defaultCompletionDismissalDelay))
 

@@ -45,6 +45,14 @@ nonisolated enum SmsExtractorNormalizer {
 
     static func normalizeAccount(_ value: String) -> String? {
         let normalized = normalizeText(value)
+        if normalized.hasPrefix("app:") {
+            let suffix = normalized.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
+            return suffix.isEmpty ? nil : "app:\(suffix)"
+        }
+        if normalized.hasPrefix("wallet_pass:") {
+            let suffix = normalized.dropFirst(12).trimmingCharacters(in: .whitespacesAndNewlines)
+            return suffix.isEmpty ? nil : "wallet_pass:\(suffix)"
+        }
         if let range = normalized.range(
             of: #"[a-z0-9][a-z0-9._-]{1,}@[a-z0-9][a-z0-9.-]+"#,
             options: .regularExpression
@@ -55,6 +63,56 @@ nonisolated enum SmsExtractorNormalizer {
         guard values.count == 1 else { return nil }
         let digits = values[0].output.filter { $0.isASCII && $0.isNumber }
         return (3...8).contains(digits.count) ? String(digits) : nil
+    }
+
+    static func normalizedAliasKey(for reference: String) -> String? {
+        guard let normalized = normalizeAccount(reference) else { return nil }
+        if normalized.hasPrefix("app:") || normalized.hasPrefix("wallet_pass:") {
+            return normalized
+        }
+        return normalized.contains("@") ? "vpa:\(normalized)" : "suffix:\(normalized)"
+    }
+
+    static func normalizeGroundedAccount(
+        declared: String,
+        span: UnicodeScalarSpan,
+        source: String
+    ) -> String? {
+        if let normalizedSpan = normalizeAccount(span.text),
+            !normalizedSpan.hasPrefix("app:"),
+            !normalizedSpan.hasPrefix("wallet_pass:"),
+            normalizeAccount(declared) == normalizedSpan
+        {
+            return normalizedSpan
+        }
+        guard
+            let regex = try? NSRegularExpression(
+                pattern: #"^\[([^\]\r\n]{1,64})\](?:\r?\n|$)"#
+            ),
+            let match = regex.firstMatch(
+                in: source,
+                range: NSRange(source.startIndex..<source.endIndex, in: source)
+            ),
+            let appRange = Range(match.range(at: 1), in: source)
+        else { return nil }
+        let headerEnd = source[..<appRange.upperBound].unicodeScalars.count + 1
+        guard span.startScalar >= 0, span.endScalar <= headerEnd else { return nil }
+        let headerApp = normalizeAppHeaderToken(String(source[appRange]))
+        let spanApp = normalizeAppHeaderToken(span.text)
+        let declaredApp = normalizeAppHeaderToken(declared)
+        guard !headerApp.isEmpty, spanApp == headerApp, declaredApp == headerApp else {
+            return nil
+        }
+        return "app:\(headerApp)"
+    }
+
+    private static func normalizeAppHeaderToken(_ value: String) -> String {
+        var stripped = value.precomposedStringWithCompatibilityMapping
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripped.hasPrefix("["), stripped.hasSuffix("]"), stripped.count >= 2 {
+            stripped = String(stripped.dropFirst().dropLast())
+        }
+        return normalizeText(stripped)
     }
 
     static func normalizeCounterparty(_ value: String) -> String? {
@@ -79,15 +137,19 @@ nonisolated enum SmsExtractorNormalizer {
     static func minorUnits(evidenceText: String, currency: String) throws -> Int64 {
         let normalized = evidenceText.precomposedStringWithCompatibilityMapping
         let expression =
-            #"(?<![\w,])(?:[0-9]{1,3}(?:,[0-9]{2})+,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![\w,])"#
+            #"(?<![\w,])(?:[0-9]{1,3}(?:,[0-9]{2})+,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?:[.\s\u00A0\u202F][0-9]{3})+|[0-9]+)(?:[.,][0-9]+)?(?![\w,])"#
         let regex = try NSRegularExpression(pattern: expression)
         let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
         let matches = regex.matches(in: normalized, range: range)
         guard matches.count == 1,
             let valueRange = Range(matches[0].range, in: normalized)
         else { throw SmsExtractorValidationError.amountInvalid }
-        let rawNumber = String(normalized[valueRange]).replacingOccurrences(of: ",", with: "")
-        let canonical = canonicalEvidenceDecimal(rawNumber)
+        let rawNumber = String(normalized[valueRange])
+        guard
+            let scale = CurrencyProfileRegistry.scales[currency.uppercased()],
+            let normalizedDecimal = CurrencyProfileRegistry.normalizeDecimalNumber(rawNumber, scale: scale)
+        else { throw SmsExtractorValidationError.amountInvalid }
+        let canonical = canonicalEvidenceDecimal(normalizedDecimal)
         guard
             let parsed = CurrencyProfileRegistry.parse(
                 number: canonical,
@@ -98,7 +160,29 @@ nonisolated enum SmsExtractorNormalizer {
         return parsed.minorUnits
     }
 
-    static func directionGrounded(direction: String, text: String) -> Bool {
+    private static let walletHeaderTerms: Set<String> = [
+        "google wallet",
+        "samsung wallet",
+        "apple wallet",
+        "wallet tap",
+    ]
+    private static let walletNonDebitPattern =
+        #"\b(?:credit|credited|refund|refunded|reversed|reversal|cashback|received|deposited|declined|failed|rejected)\b"#
+
+    static func directionGrounded(direction: String, text: String, source: String = "") -> Bool {
+        if direction == "debit" {
+            let stripped = normalizeText(
+                text.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n"))
+            )
+            if walletHeaderTerms.contains(stripped)
+                && source.range(
+                    of: walletNonDebitPattern,
+                    options: [.regularExpression, .caseInsensitive]
+                ) == nil
+            {
+                return true
+            }
+        }
         let cues: [String]
         switch direction {
         case "debit":

@@ -50,9 +50,16 @@ final class StructuralSmsAnalyzerTests: XCTestCase {
         let decoded = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(canonical.utf8)) as? [String: Any]
         )
-        XCTAssertEqual(decoded["contract"] as? String, "pocketfinancer.sms-analysis/2")
+        XCTAssertEqual(decoded["contract"] as? String, "pocketfinancer.alert-analysis/3")
         XCTAssertEqual(decoded["primary_currency"] as? String, "INR")
         XCTAssertEqual(decoded["profile_id"] as? String, "core-en+india")
+        let metadata = try XCTUnwrap(decoded["metadata"] as? [String: Any])
+        XCTAssertEqual(
+            metadata["analyzer_behavior_version"] as? String,
+            "pocketfinancer.structural-alert-analyzer/3"
+        )
+        XCTAssertNotNil(metadata["reference_ids"] as? [[String: Any]])
+        XCTAssertNotNil(metadata["embedded_timestamps"] as? [[String: Any]])
     }
 
     func testBlockingClauseSuppressesOnlyBlockedClauseDirectionAndPreservesCompletedClause() throws {

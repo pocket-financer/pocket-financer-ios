@@ -61,6 +61,8 @@ nonisolated struct SmsReviewDetails: Equatable, Sendable {
     let operationID: UUID
     let sender: String
     let rawBody: String
+    let sourceChannel: AlertSourceChannel
+    let sourceApplication: String?
     let receivedAt: Date
     let primaryCurrency: String
     let reasonCodes: [String]
@@ -70,7 +72,52 @@ nonisolated struct SmsReviewDetails: Equatable, Sendable {
     let ambiguousAccountIDs: [UUID]
     let suggestedAccountID: UUID?
     let duplicateStatus: String
+    let duplicateSignal: CrossSourceSignal?
     let duplicateMatches: [DuplicateWindowTransactionSummary]
+
+    init(
+        reviewCaseID: UUID,
+        reviewRevision: Int,
+        reviewState: SmsReviewState,
+        sourceAlertID: UUID,
+        operationID: UUID,
+        sender: String,
+        rawBody: String,
+        sourceChannel: AlertSourceChannel = .sms,
+        sourceApplication: String? = nil,
+        receivedAt: Date,
+        primaryCurrency: String,
+        reasonCodes: [String],
+        proposal: SmsReviewProposal?,
+        retainedEvidence: SmsReviewRetainedEvidence,
+        draftCorrections: [SmsFieldCorrection],
+        ambiguousAccountIDs: [UUID],
+        suggestedAccountID: UUID?,
+        duplicateStatus: String,
+        duplicateSignal: CrossSourceSignal? = nil,
+        duplicateMatches: [DuplicateWindowTransactionSummary]
+    ) {
+        self.reviewCaseID = reviewCaseID
+        self.reviewRevision = reviewRevision
+        self.reviewState = reviewState
+        self.sourceAlertID = sourceAlertID
+        self.operationID = operationID
+        self.sender = sender
+        self.rawBody = rawBody
+        self.sourceChannel = sourceChannel
+        self.sourceApplication = sourceApplication
+        self.receivedAt = receivedAt
+        self.primaryCurrency = primaryCurrency
+        self.reasonCodes = reasonCodes
+        self.proposal = proposal
+        self.retainedEvidence = retainedEvidence
+        self.draftCorrections = draftCorrections
+        self.ambiguousAccountIDs = ambiguousAccountIDs
+        self.suggestedAccountID = suggestedAccountID
+        self.duplicateStatus = duplicateStatus
+        self.duplicateSignal = duplicateSignal
+        self.duplicateMatches = duplicateMatches
+    }
 }
 
 @ModelActor
@@ -653,6 +700,36 @@ actor SmsProcessingStore {
         )
         for revision in revisions {
             revision.isCurrentProjection = false
+        }
+        let linkedAlerts = try modelContext.fetch(
+            FetchDescriptor<TransactionLinkedAlert>(
+                predicate: #Predicate { $0.transactionID == targetID }
+            )
+        )
+        let secondaryLinkedAlertIDs =
+            linkedAlerts
+            .map(\.sourceAlertID)
+            .filter { $0 != sourceID }
+        for linked in linkedAlerts {
+            modelContext.delete(linked)
+        }
+        for secondaryAlertID in Set(secondaryLinkedAlertIDs) {
+            let targetSecondaryID = secondaryAlertID
+            if let secondaryAlert = try modelContext.fetch(
+                FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == targetSecondaryID })
+            ).first {
+                secondaryAlert.transactionID = nil
+                secondaryAlert.eraseSensitiveEvidence(now: now)
+                secondaryAlert.status = .rejected
+                secondaryAlert.rejectionCode = "tombstoned_deleted"
+                secondaryAlert.lastErrorCode = "transaction_deleted_by_user"
+                secondaryAlert.updatedAt = now
+            }
+            try scrubSensitiveArtifacts(
+                sourceAlertID: secondaryAlertID,
+                retentionState: "tombstoned_deleted",
+                now: now
+            )
         }
         modelContext.delete(transaction)
 
@@ -1245,6 +1322,23 @@ actor SmsProcessingStore {
             isCurrentProjection: true,
             createdAt: now
         )
+        let linkedAlert = TransactionLinkedAlert(
+            transactionID: transaction.id,
+            sourceAlertID: sourceID,
+            sourceChannel: alert.sourceChannel,
+            sourceApplication: alert.sourceApplication,
+            sender: alert.sender,
+            rawBody: alert.rawBody,
+            receivedAt: receiptTimestamp,
+            isPrimary: true,
+            referenceIDs: CrossSourceMerger.extractReferenceIDs(from: alert.rawBody),
+            embeddedTimestampEpochMs: CrossSourceMerger.extractEmbeddedTimestamp(
+                from: alert.rawBody,
+                referenceDate: receiptTimestamp
+            ).map { Int64(($0.timeIntervalSince1970 * 1_000).rounded(.towardZero)) },
+            createdAt: now
+        )
+        modelContext.insert(linkedAlert)
         modelContext.insert(revision)
         return (transaction.id, revision.id)
     }
@@ -1281,10 +1375,22 @@ actor SmsProcessingStore {
         if let newAccountName {
             let referenceKind = normalizedReference.map { $0.contains("@") ? "vpa" : "suffix" }
             let suffix = newAccountSuffix ?? (referenceKind == "suffix" ? normalizedReference : nil)
+            let effectiveKind = newAccountKind ?? (referenceKind == "vpa" ? .account : .card)
+            let resolvedResolutionKind: AccountResolutionKind =
+                if referenceKind == "vpa" {
+                    .vpa
+                } else if suffix != nil {
+                    effectiveKind == .card ? .card : .bankAccount
+                } else if effectiveKind == .card {
+                    .walletPass
+                } else {
+                    .paymentApp
+                }
             let created = Account(
                 name: newAccountName,
                 bank: newAccountBank ?? newAccountName,
-                kind: newAccountKind ?? (referenceKind == "vpa" ? .account : .card),
+                kind: effectiveKind,
+                accountKind: resolvedResolutionKind,
                 suffix: suffix,
                 now: now
             )
@@ -1295,6 +1401,13 @@ actor SmsProcessingStore {
                     accountID: created.id,
                     normalizedReference: normalizedReference,
                     aliasKind: aliasKind,
+                    now: now
+                )
+            } else if resolvedResolutionKind == .paymentApp {
+                try insertConfirmedAliasIfAbsent(
+                    accountID: created.id,
+                    normalizedReference: SmsExtractorNormalizer.normalizeText(newAccountName),
+                    aliasKind: "app",
                     now: now
                 )
             }
@@ -1544,6 +1657,8 @@ actor SmsProcessingStore {
     struct SourceEvidence: Sendable {
         let body: String
         let sender: String
+        let sourceApplication: String?
+        let sourceChannel: AlertSourceChannel
         let admissionReceiptID: UUID
     }
 
@@ -1557,6 +1672,8 @@ actor SmsProcessingStore {
         return SourceEvidence(
             body: alert.rawBody,
             sender: alert.sender,
+            sourceApplication: alert.sourceApplication,
+            sourceChannel: alert.sourceChannel,
             admissionReceiptID: alert.id
         )
     }
@@ -1882,22 +1999,58 @@ actor SmsProcessingStore {
         )
         let duplicateMatches: [DuplicateWindowTransactionSummary]
         let duplicateStatus: String
+        let duplicateSignal: CrossSourceSignal?
         if liveAlreadyPersisted {
             duplicateStatus = "already_persisted"
+            duplicateSignal = nil
             duplicateMatches = []
-        } else if let amountMinorUnits, let direction, let effectiveAccountID {
-            duplicateMatches = try matchingDuplicateWindowTransactions(
-                sourceID: sourceID,
-                accountID: effectiveAccountID,
-                direction: direction,
-                minorUnits: amountMinorUnits,
+        } else if let amountMinorUnits, let direction {
+            let crossDecision = try evaluateCrossSourceDecision(
+                sourceAlert: alert,
+                amountMinorUnits: amountMinorUnits,
                 currency: currency,
-                occurredAt: retainedEvidence.receiptTimestamp,
-                excludedOperationID: operation.id
+                directionRawValue: direction,
+                counterparty: proposal?.counterparty
+                    ?? retainedEvidence.slmFields[.counterparty]?.normalizedCounterparty,
+                accountID: effectiveAccountID,
+                occurredAt: retainedEvidence.receiptTimestamp
             )
-            duplicateStatus = duplicateMatches.isEmpty ? "clear" : "possible_duplicate"
+            switch crossDecision {
+            case .reviewPossibleDuplicate(let candidateIDs, let signal, let isDelayedAmbiguous):
+                let allSummaries = try candidateSummariesByID(for: candidateIDs)
+                duplicateMatches = candidateIDs.compactMap { allSummaries[$0] }
+                duplicateStatus = isDelayedAmbiguous ? "possible_delayed_duplicate" : "possible_duplicate"
+                duplicateSignal = signal
+            case .autoMerge(let candidateID, let signal):
+                let allSummaries = try candidateSummariesByID(for: [candidateID])
+                duplicateMatches = [candidateID].compactMap { allSummaries[$0] }
+                duplicateStatus =
+                    signal == .signal4bAmbiguousDelayed
+                    ? "possible_delayed_duplicate"
+                    : "possible_duplicate"
+                duplicateSignal = signal
+            case .distinct:
+                if let effectiveAccountID {
+                    duplicateMatches = try matchingDuplicateWindowTransactions(
+                        sourceID: sourceID,
+                        accountID: effectiveAccountID,
+                        direction: direction,
+                        minorUnits: amountMinorUnits,
+                        currency: currency,
+                        occurredAt: retainedEvidence.receiptTimestamp,
+                        excludedOperationID: operation.id
+                    )
+                    duplicateStatus = duplicateMatches.isEmpty ? "clear" : "possible_duplicate"
+                    duplicateSignal = duplicateMatches.isEmpty ? nil : .sameSourceDuplicate
+                } else {
+                    duplicateMatches = []
+                    duplicateStatus = "clear"
+                    duplicateSignal = nil
+                }
+            }
         } else {
             duplicateStatus = "clear"
+            duplicateSignal = nil
             duplicateMatches = []
         }
 
@@ -1912,6 +2065,8 @@ actor SmsProcessingStore {
             operationID: operation.id,
             sender: alert.sender,
             rawBody: alert.rawBody,
+            sourceChannel: alert.sourceChannel,
+            sourceApplication: alert.sourceApplication,
             receivedAt: retainedEvidence.receiptTimestamp,
             primaryCurrency: retainedEvidence.primaryCurrency,
             reasonCodes: reasonCodes,
@@ -1921,6 +2076,7 @@ actor SmsProcessingStore {
             ambiguousAccountIDs: ambiguousAccountIDs,
             suggestedAccountID: suggestedAccountID,
             duplicateStatus: duplicateStatus,
+            duplicateSignal: duplicateSignal,
             duplicateMatches: duplicateMatches
         )
     }
@@ -2106,6 +2262,113 @@ actor SmsProcessingStore {
         return matches.isEmpty ? "clear" : "possible_duplicate"
     }
 
+    struct CrossSourceAssessmentResult: Equatable, Sendable {
+        let duplicateStatus: String
+        let signal: CrossSourceSignal?
+        let autoMergeCandidateID: UUID?
+        let isDelayed: Bool
+    }
+
+    func crossSourceAssessment(
+        operationID: UUID,
+        sourceID: UUID,
+        stableEventID: UUID,
+        accountID: UUID?,
+        direction: String,
+        minorUnits: Int64,
+        currency: String,
+        counterparty: String?,
+        occurredAt: Date
+    ) throws -> CrossSourceAssessmentResult {
+        if try isSourceAlreadyPersisted(
+            operationID: operationID,
+            sourceID: sourceID,
+            stableEventID: stableEventID
+        ) {
+            return CrossSourceAssessmentResult(
+                duplicateStatus: "already_persisted",
+                signal: nil,
+                autoMergeCandidateID: nil,
+                isDelayed: false
+            )
+        }
+        let targetID = sourceID
+        guard
+            let sourceAlert = try modelContext.fetch(
+                FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == targetID })
+            ).first
+        else {
+            return CrossSourceAssessmentResult(
+                duplicateStatus: "clear",
+                signal: nil,
+                autoMergeCandidateID: nil,
+                isDelayed: false
+            )
+        }
+        let decision = try evaluateCrossSourceDecision(
+            sourceAlert: sourceAlert,
+            amountMinorUnits: minorUnits,
+            currency: currency,
+            directionRawValue: direction,
+            counterparty: counterparty,
+            accountID: accountID,
+            occurredAt: occurredAt
+        )
+        switch decision {
+        case .distinct:
+            return CrossSourceAssessmentResult(
+                duplicateStatus: "clear",
+                signal: nil,
+                autoMergeCandidateID: nil,
+                isDelayed: false
+            )
+        case .autoMerge(let candidateID, let signal):
+            return CrossSourceAssessmentResult(
+                duplicateStatus: "clear",
+                signal: signal,
+                autoMergeCandidateID: candidateID,
+                isDelayed: false
+            )
+        case .reviewPossibleDuplicate(_, let signal, let isDelayed):
+            return CrossSourceAssessmentResult(
+                duplicateStatus: "possible_duplicate",
+                signal: signal,
+                autoMergeCandidateID: nil,
+                isDelayed: isDelayed
+            )
+        }
+    }
+
+    func resolvedAccountAliasKey(for accountID: UUID) throws -> String? {
+        let targetID = accountID
+        let aliases = try modelContext.fetch(
+            FetchDescriptor<SmsAccountAlias>(predicate: #Predicate { $0.accountID == targetID })
+        )
+        if aliases.contains(where: { $0.aliasKindRawValue == "app" }) {
+            let accounts = try modelContext.fetch(
+                FetchDescriptor<Account>(predicate: #Predicate { $0.id == targetID })
+            )
+            if let name = accounts.first?.name {
+                return "app:\(SmsExtractorNormalizer.normalizeText(name))"
+            }
+            return "account:\(accountID.uuidString.lowercased())"
+        }
+        if let account = try modelContext.fetch(
+            FetchDescriptor<Account>(predicate: #Predicate { $0.id == targetID })
+        ).first {
+            if account.resolutionKind == .walletPass {
+                return "wallet_pass:\(SmsExtractorNormalizer.normalizeText(account.name))"
+            }
+            if account.resolutionKind == .paymentApp {
+                return "app:\(SmsExtractorNormalizer.normalizeText(account.name))"
+            }
+            if let suffix = account.suffix, !suffix.isEmpty {
+                return "suffix:\(suffix)"
+            }
+        }
+        return "account:\(accountID.uuidString.lowercased())"
+    }
+
     func persistAutomaticTransaction(
         _ claim: SmsOperationClaim,
         extraction: SmsExtractedTransaction,
@@ -2211,6 +2474,24 @@ actor SmsProcessingStore {
             isCurrentProjection: true,
             createdAt: now
         )
+        modelContext.insert(
+            TransactionLinkedAlert(
+                transactionID: transaction.id,
+                sourceAlertID: sourceID,
+                sourceChannel: alert.sourceChannel,
+                sourceApplication: alert.sourceApplication,
+                sender: alert.sender,
+                rawBody: alert.rawBody,
+                receivedAt: occurredAt,
+                isPrimary: true,
+                referenceIDs: CrossSourceMerger.extractReferenceIDs(from: alert.rawBody),
+                embeddedTimestampEpochMs: CrossSourceMerger.extractEmbeddedTimestamp(
+                    from: alert.rawBody,
+                    referenceDate: occurredAt
+                ).map { Int64(($0.timeIntervalSince1970 * 1_000).rounded(.towardZero)) },
+                createdAt: now
+            )
+        )
         modelContext.insert(revision)
         let openReviews = try modelContext.fetch(
             FetchDescriptor<SmsReviewCase>(
@@ -2234,6 +2515,957 @@ actor SmsProcessingStore {
         )
         try saveOrRollback()
         return transaction.id
+    }
+
+    func evaluateCrossSourceDecision(
+        sourceAlert: InboxAlert,
+        amountMinorUnits: Int64,
+        currency: String,
+        directionRawValue: String,
+        counterparty: String?,
+        accountID: UUID?,
+        occurredAt: Date
+    ) throws -> CrossSourceMergeDecision {
+        guard let direction = TransactionDirection(rawValue: directionRawValue) else {
+            return .distinct
+        }
+        let accountsByID = Dictionary(
+            uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Account>()).map { ($0.id, $0) }
+        )
+        let incomingAccountSummary = accountID.flatMap { accountsByID[$0] }.map {
+            CrossSourceAccountSummary(
+                id: $0.id,
+                name: $0.name,
+                bank: $0.bank,
+                resolutionKind: $0.resolutionKind,
+                suffix: $0.suffix
+            )
+        }
+        let refs = CrossSourceMerger.extractReferenceIDs(from: sourceAlert.rawBody)
+        let embedded = CrossSourceMerger.extractEmbeddedTimestamp(
+            from: sourceAlert.rawBody,
+            referenceDate: occurredAt
+        )
+        let incoming = CrossSourceIncomingEvent(
+            sourceAlertID: sourceAlert.id,
+            sourceChannel: sourceAlert.sourceChannel,
+            sourceApplication: sourceAlert.sourceApplication,
+            sender: sourceAlert.sender,
+            rawBody: sourceAlert.rawBody,
+            receivedAt: occurredAt,
+            amountMinorUnits: amountMinorUnits,
+            currencyCode: currency.uppercased(),
+            direction: direction,
+            counterparty: counterparty,
+            account: incomingAccountSummary,
+            referenceIDs: refs,
+            embeddedTimestamp: embedded
+        )
+        let candidates = try loadCrossSourceCandidates(accountsByID: accountsByID)
+        return CrossSourceMerger.evaluate(incoming: incoming, candidates: candidates)
+    }
+
+    func persistOrMergeAutomaticTransaction(
+        _ claim: SmsOperationClaim,
+        extraction: SmsExtractedTransaction,
+        accountID: UUID,
+        operation: SmsOperationSnapshot,
+        now: Date = .now
+    ) throws -> (transactionID: UUID, mergedSignal: CrossSourceSignal?) {
+        let persistedOperation = try requireOwned(claim, now: now)
+        let sourceID = persistedOperation.sourceAlertID
+        guard sourceID == operation.sourceID,
+            let alert = try modelContext.fetch(
+                FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == sourceID })
+            ).first,
+            !alert.rawBody.isEmpty,
+            alert.transactionID == nil
+        else { throw SmsProcessingStoreError.stateConflict }
+        let occurredAt = Date(
+            timeIntervalSince1970: TimeInterval(operation.configuration.receivedTimestamp.epochMs) / 1_000
+        )
+        let decision = try evaluateCrossSourceDecision(
+            sourceAlert: alert,
+            amountMinorUnits: extraction.minorUnits,
+            currency: extraction.currency,
+            directionRawValue: extraction.direction.rawValue,
+            counterparty: extraction.counterparty,
+            accountID: accountID,
+            occurredAt: occurredAt
+        )
+        switch decision {
+        case .distinct:
+            let txID = try persistAutomaticTransaction(
+                claim,
+                extraction: extraction,
+                accountID: accountID,
+                operation: operation,
+                now: now
+            )
+            return (txID, nil)
+        case .reviewPossibleDuplicate:
+            throw SmsProcessingStoreError.stateConflict
+        case .autoMerge(let candidateID, let signal):
+            let targetTxID = candidateID
+            guard
+                let candidateTx = try modelContext.fetch(
+                    FetchDescriptor<Transaction>(predicate: #Predicate { $0.id == targetTxID })
+                ).first
+            else { throw SmsProcessingStoreError.transactionNotFound }
+            try applyCrossSourceMerge(
+                into: candidateTx,
+                incomingAlert: alert,
+                incomingCounterparty: extraction.counterparty,
+                incomingAccountID: accountID,
+                occurredAt: occurredAt,
+                now: now
+            )
+            let openReviews = try modelContext.fetch(
+                FetchDescriptor<SmsReviewCase>(
+                    predicate: #Predicate { $0.sourceAlertID == sourceID }
+                )
+            )
+            for reviewCase in openReviews where [.open, .draft, .waitingRetry].contains(reviewCase.state) {
+                reviewCase.currentOperationID = persistedOperation.id
+                reviewCase.state = .confirmed
+                reviewCase.draftJSON = nil
+                reviewCase.updatedAt = now
+            }
+            persistedOperation.state = .persisted
+            persistedOperation.transitionSequence += 1
+            persistedOperation.ownerToken = nil
+            persistedOperation.claimExpiresAt = nil
+            persistedOperation.settledAt = now
+            persistedOperation.updatedAt = now
+            persistedOperation.settlementReceiptJSON = try CanonicalJSON.string(
+                PersistedSettlement(operationID: operation.operationID, transactionIDs: [candidateTx.id])
+            )
+            try saveOrRollback()
+            return (candidateTx.id, signal)
+        }
+    }
+
+    func mergeReviewCaseWithTransaction(
+        reviewCaseID: UUID,
+        targetTransactionID: UUID,
+        expectedRevision: Int,
+        actionID: UUID = UUID(),
+        now: Date = .now
+    ) throws -> ReviewReceipt {
+        let existingActionID = actionID
+        if let replay = try modelContext.fetch(
+            FetchDescriptor<SmsUserFeedbackEvent>(
+                predicate: #Predicate { $0.actionID == existingActionID }
+            )
+        ).first {
+            guard replay.reviewCaseID == reviewCaseID else {
+                throw SmsProcessingStoreError.invalidCommand
+            }
+            return ReviewReceipt(
+                actionID: existingActionID,
+                reviewCaseID: reviewCaseID,
+                resultingRevision: replay.resultingReviewRevision,
+                replayed: true
+            )
+        }
+
+        let targetReviewID = reviewCaseID
+        guard
+            let review = try modelContext.fetch(
+                FetchDescriptor<SmsReviewCase>(predicate: #Predicate { $0.id == targetReviewID })
+            ).first
+        else { throw SmsProcessingStoreError.reviewCaseNotFound }
+        guard review.revision == expectedRevision else {
+            throw SmsProcessingStoreError.revisionConflict
+        }
+
+        let targetTxID = targetTransactionID
+        guard
+            let targetTx = try modelContext.fetch(
+                FetchDescriptor<Transaction>(predicate: #Predicate { $0.id == targetTxID })
+            ).first
+        else { throw SmsProcessingStoreError.transactionNotFound }
+
+        let sourceID = review.sourceAlertID
+        guard
+            let alert = try modelContext.fetch(
+                FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == sourceID })
+            ).first,
+            !alert.rawBody.isEmpty
+        else { throw SmsProcessingStoreError.sourceNotFound }
+
+        let details = try loadReviewDetails(reviewCaseID: reviewCaseID)
+        let incomingCounterparty =
+            details.proposal?.counterparty
+            ?? details.retainedEvidence.slmFields[.counterparty]?.normalizedCounterparty
+        let incomingAccountID = details.suggestedAccountID ?? details.proposal?.resolvedAccountID
+
+        try applyCrossSourceMerge(
+            into: targetTx,
+            incomingAlert: alert,
+            incomingCounterparty: incomingCounterparty,
+            incomingAccountID: incomingAccountID,
+            occurredAt: details.receivedAt,
+            now: now
+        )
+
+        let resultingRevision = expectedRevision + 1
+        let previousEventHash = try latestFeedbackHash(reviewCaseID: reviewCaseID)
+        let correctionsJSON = try CanonicalJSON.string([
+            SmsFieldCorrection(
+                field: "merged_transaction_id",
+                classification: .suppliedManualUngroundedValue,
+                previousRevisionID: nil,
+                candidateID: nil,
+                evidence: nil,
+                scalarEvidence: nil,
+                newValue: targetTransactionID.uuidString.lowercased()
+            )
+        ])
+        let eventHash = try CanonicalJSON.sha256(
+            FeedbackHashPayload(
+                actionID: actionID.uuidString.lowercased(),
+                reviewCaseID: reviewCaseID.uuidString.lowercased(),
+                operationID: review.currentOperationID.uuidString.lowercased(),
+                expectedRevision: expectedRevision,
+                resultingRevision: resultingRevision,
+                action: "merged_with_existing",
+                correctionsJSON: correctionsJSON,
+                retryConfiguration: nil,
+                previousEventHash: previousEventHash
+            )
+        )
+        let feedback = SmsUserFeedbackEvent(
+            actionID: actionID,
+            reviewCaseID: reviewCaseID,
+            operationID: review.currentOperationID,
+            transactionID: targetTransactionID,
+            transactionRevisionID: nil,
+            expectedReviewRevision: expectedRevision,
+            resultingReviewRevision: resultingRevision,
+            action: "merged_with_existing",
+            actorClass: "user",
+            correctionsJSON: correctionsJSON,
+            retryConfiguration: nil,
+            previousEventHash: previousEventHash,
+            eventHash: eventHash,
+            createdAt: now
+        )
+        modelContext.insert(feedback)
+        review.revision = resultingRevision
+        review.state = .confirmed
+        review.draftJSON = nil
+        review.updatedAt = now
+        if let operation = try operation(id: review.currentOperationID), operation.state != .persisted {
+            operation.state = .persisted
+            operation.transitionSequence += 1
+            operation.settledAt = now
+            operation.updatedAt = now
+            operation.settlementReceiptJSON = try CanonicalJSON.string(
+                PersistedSettlement(operationID: operation.id, transactionIDs: [targetTransactionID])
+            )
+        }
+        try saveOrRollback()
+        return ReviewReceipt(
+            actionID: actionID,
+            reviewCaseID: reviewCaseID,
+            resultingRevision: resultingRevision,
+            replayed: false
+        )
+    }
+
+    func persistWalletTransaction(
+        sourceIdentity: String,
+        amountMinorUnits: Int64,
+        currencyCode: String,
+        amountDisplayText: String,
+        counterparty: String?,
+        cardOrPassName: String?,
+        receivedAt: Date,
+        now: Date = .now
+    ) throws -> IngestionReceipt {
+        let targetSourceIdentity = sourceIdentity
+        if let existing = try modelContext.fetch(
+            FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.sourceIdentity == targetSourceIdentity })
+        ).first {
+            return IngestionReceipt(
+                alertID: existing.id,
+                disposition: existing.status == .needsReview ? .needsReview : .imported
+            )
+        }
+
+        let normalizedCurrency = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard amountMinorUnits > 0, let scale = CurrencyFormatter.supportedScales[normalizedCurrency] else {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
+        }
+
+        let resolver = GroundedAccountResolver(context: modelContext)
+        let walletAccount = try resolver.resolveOrCreateWalletPass(cardOrPassName: cardOrPassName, now: now)
+        let trimmedCounterparty = counterparty?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedCounterparty = trimmedCounterparty.isEmpty ? "Unspecified counterparty" : trimmedCounterparty
+        let trimmedCardName = cardOrPassName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let canonicalBodyLines = [
+            "[Apple Wallet]",
+            trimmedCardName.isEmpty ? "Apple Pay" : trimmedCardName,
+            "\(amountDisplayText) · \(resolvedCounterparty)",
+        ]
+        let rawBody = canonicalBodyLines.joined(separator: "\n")
+
+        let alert = InboxAlert(
+            sourceIdentity: sourceIdentity,
+            contentDigest: CanonicalJSON.sha256(rawBody),
+            origin: .shortcut,
+            sourceApplication: "Apple Wallet",
+            sourceChannel: .walletTap,
+            sender: trimmedCardName.isEmpty ? "Apple Wallet" : trimmedCardName,
+            rawBody: rawBody,
+            receivedAt: receivedAt,
+            now: now
+        )
+        modelContext.insert(alert)
+
+        let decision = try evaluateCrossSourceDecision(
+            sourceAlert: alert,
+            amountMinorUnits: amountMinorUnits,
+            currency: normalizedCurrency,
+            directionRawValue: TransactionDirection.debit.rawValue,
+            counterparty: resolvedCounterparty == "Unspecified counterparty" ? nil : resolvedCounterparty,
+            accountID: walletAccount.id,
+            occurredAt: receivedAt
+        )
+
+        switch decision {
+        case .autoMerge(let candidateID, _):
+            let targetTxID = candidateID
+            guard
+                let candidateTx = try modelContext.fetch(
+                    FetchDescriptor<Transaction>(predicate: #Predicate { $0.id == targetTxID })
+                ).first
+            else { throw SmsProcessingStoreError.transactionNotFound }
+            try applyCrossSourceMerge(
+                into: candidateTx,
+                incomingAlert: alert,
+                incomingCounterparty: resolvedCounterparty == "Unspecified counterparty"
+                    ? nil : resolvedCounterparty,
+                incomingAccountID: walletAccount.id,
+                occurredAt: receivedAt,
+                now: now
+            )
+            alert.parserName = "apple_wallet_deterministic"
+            try saveOrRollback()
+            return IngestionReceipt(alertID: alert.id, disposition: .imported)
+
+        case .reviewPossibleDuplicate(_, let signal, let isDelayed):
+            let reasons = [isDelayed ? "possible_delayed_duplicate" : "duplicate_possible", signal.rawValue]
+            alert.status = .needsReview
+            alert.lastErrorCode = reasons.first
+            alert.parserName = "apple_wallet_deterministic"
+            let binding = try SmsContractAssets.verify()
+            let operationID = UUID()
+            let stableEventID = UUID()
+            let configuration = try SmsOperationConfiguration(
+                operationID: operationID,
+                parentOperationID: nil,
+                sourceID: alert.id,
+                trigger: "app_intent",
+                primaryCurrency: PrimaryCurrencySettings.normalizedSupportedCode(normalizedCurrency)
+                    ?? PrimaryCurrencySettings.currentCode,
+                enabledProfiles: PrimaryCurrencySettings.enabledProfiles(for: normalizedCurrency),
+                receivedAt: receivedAt,
+                admissionAt: now,
+                timezoneID: TimeZone.current.identifier,
+                binding: binding,
+                strictSpanCoordinates: false,
+                extractorEligible: false,
+                createdAt: now
+            )
+            let configHash = CanonicalJSON.sha256(try configuration.payloadJSON())
+            let configJSON = try configuration.documentJSON(configHash: configHash)
+            let reviewOperation = SmsProcessingOperation(
+                id: operationID,
+                sourceAlertID: alert.id,
+                stableEventID: stableEventID,
+                trigger: "app_intent",
+                configurationJSON: configJSON,
+                configurationHash: configHash,
+                contractReleaseID: SmsContractAssets.releaseID,
+                state: .retainedReview,
+                createdAt: now
+            )
+            reviewOperation.settledAt = now
+            modelContext.insert(reviewOperation)
+
+            let snapshot = SmsOperationSnapshot(
+                operationID: operationID,
+                parentOperationID: nil,
+                stableEventID: stableEventID,
+                sourceID: alert.id,
+                configuration: configuration,
+                configurationJSON: configJSON,
+                configurationHash: configHash
+            )
+            var partialFields: [SmsReviewPartialField] = []
+            if let amtRange = rawBody.range(of: amountDisplayText) {
+                let start = rawBody[..<amtRange.lowerBound].unicodeScalars.count
+                let end = start + rawBody[amtRange].unicodeScalars.count
+                if let span = try? UnicodeScalarSpan(
+                    source: rawBody,
+                    startScalar: start,
+                    endScalar: end,
+                    text: amountDisplayText
+                ) {
+                    partialFields.append(
+                        SmsReviewPartialField(
+                            field: .amount,
+                            sourceSpan: span,
+                            normalizedValue: .amount(
+                                SmsNormalizedAmountValue(
+                                    minorUnits: amountMinorUnits,
+                                    currency: normalizedCurrency
+                                )
+                            ),
+                            validationState: .valid,
+                            originatingStage: "deterministic_wallet_tap",
+                            origin: .advisoryAnalyzer
+                        )
+                    )
+                }
+            }
+            if resolvedCounterparty != "Unspecified counterparty",
+                let cpRange = rawBody.range(of: resolvedCounterparty)
+            {
+                let start = rawBody[..<cpRange.lowerBound].unicodeScalars.count
+                let end = start + rawBody[cpRange].unicodeScalars.count
+                if let span = try? UnicodeScalarSpan(
+                    source: rawBody,
+                    startScalar: start,
+                    endScalar: end,
+                    text: resolvedCounterparty
+                ) {
+                    partialFields.append(
+                        SmsReviewPartialField(
+                            field: .counterparty,
+                            sourceSpan: span,
+                            normalizedValue: .counterparty(resolvedCounterparty),
+                            validationState: .valid,
+                            originatingStage: "deterministic_wallet_tap",
+                            origin: .advisoryAnalyzer
+                        )
+                    )
+                }
+            }
+            let retainedEvidence = SmsReviewProjection.retainedEvidenceJSONObject(
+                furthestStage: "persistence_gate",
+                slmFields: partialFields,
+                analysis: nil,
+                source: rawBody
+            )
+            if let resultJSON = try? SmsProcessingJSON.result(
+                status: "review",
+                extraction: nil,
+                operation: snapshot,
+                account: SmsProcessingJSON.account(.unique(accountID: walletAccount.id), reference: ""),
+                duplicate: SmsProcessingJSON.duplicate(
+                    status: "possible_duplicate",
+                    operation: snapshot,
+                    fingerprint: nil
+                ),
+                gate: nil,
+                reasons: reasons,
+                retainedEvidence: retainedEvidence
+            ) {
+                modelContext.insert(
+                    SmsReconstructedResult(
+                        operationID: operationID,
+                        contractVersion: "pocketfinancer.processing-result/3",
+                        recognitionDecision: "",
+                        semanticResultJSON: resultJSON,
+                        createdAt: now
+                    )
+                )
+            }
+            modelContext.insert(
+                SmsReviewCase(
+                    sourceAlertID: alert.id,
+                    currentOperationID: reviewOperation.id,
+                    state: .open,
+                    revision: 0,
+                    reasonCodes: reasons,
+                    stableEventIDs: [reviewOperation.stableEventID],
+                    createdAt: now
+                )
+            )
+            try saveOrRollback()
+            return IngestionReceipt(alertID: alert.id, disposition: .needsReview)
+
+        case .distinct:
+            let transaction = Transaction(
+                amountMinorUnits: amountMinorUnits,
+                currencyCode: normalizedCurrency,
+                merchant: resolvedCounterparty,
+                occurredAt: receivedAt,
+                direction: .debit,
+                accountID: walletAccount.id,
+                accountLabel: walletAccount.name,
+                isEdited: false,
+                parserName: "apple_wallet_deterministic",
+                reviewState: .confirmed,
+                sourceAlertID: alert.id,
+                amountEvidenceText: amountDisplayText,
+                dateEvidenceText: nil,
+                now: now
+            )
+            modelContext.insert(transaction)
+            alert.transactionID = transaction.id
+            alert.status = .imported
+            alert.parserName = "apple_wallet_deterministic"
+            alert.updatedAt = now
+            modelContext.insert(
+                SmsTransactionRevision(
+                    transactionID: transaction.id,
+                    sourceAlertID: alert.id,
+                    stableEventID: transaction.id,
+                    revision: 0,
+                    previousRevisionID: nil,
+                    operationID: nil,
+                    feedbackActionID: nil,
+                    amountMinorUnits: amountMinorUnits,
+                    currencyCode: normalizedCurrency,
+                    currencyScale: scale,
+                    direction: TransactionDirection.debit.rawValue,
+                    merchant: resolvedCounterparty,
+                    accountID: walletAccount.id,
+                    occurredAt: receivedAt,
+                    provenance: "deterministic_wallet_tap",
+                    isCurrentProjection: true,
+                    createdAt: now
+                )
+            )
+            modelContext.insert(
+                TransactionLinkedAlert(
+                    transactionID: transaction.id,
+                    sourceAlertID: alert.id,
+                    sourceChannel: .walletTap,
+                    sourceApplication: "Apple Wallet",
+                    sender: trimmedCardName.isEmpty ? "Apple Wallet" : trimmedCardName,
+                    rawBody: rawBody,
+                    receivedAt: receivedAt,
+                    isPrimary: true,
+                    createdAt: now
+                )
+            )
+            try saveOrRollback()
+            return IngestionReceipt(alertID: alert.id, disposition: .imported)
+        }
+    }
+
+    func saveManualTransaction(
+        amountMinorUnits: Int64,
+        currencyCode: String,
+        direction: TransactionDirection,
+        counterparty: String,
+        accountID: UUID?,
+        occurredAt: Date = .now,
+        now: Date = .now
+    ) throws -> UUID {
+        let normalizedCurrency = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let trimmedCounterparty = counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard amountMinorUnits > 0,
+            let scale = CurrencyFormatter.supportedScales[normalizedCurrency],
+            !trimmedCounterparty.isEmpty
+        else { throw SmsProcessingStoreError.invalidCommand }
+
+        let resolvedAccount: Account?
+        if let accountID {
+            let targetID = accountID
+            resolvedAccount = try modelContext.fetch(
+                FetchDescriptor<Account>(predicate: #Predicate { $0.id == targetID })
+            ).first
+        } else {
+            resolvedAccount = nil
+        }
+
+        let formattedAmount = CurrencyFormatter.string(
+            minorUnits: amountMinorUnits,
+            currencyCode: normalizedCurrency
+        )
+        let summaryBody =
+            "[Manual Entry]\n\(direction == .credit ? "Received" : "Paid") "
+            + "\(formattedAmount) · \(trimmedCounterparty)"
+        let alert = InboxAlert(
+            sourceIdentity: "manual-\(UUID().uuidString.lowercased())",
+            contentDigest: CanonicalJSON.sha256("\(summaryBody)|\(occurredAt.timeIntervalSince1970)"),
+            origin: .manual,
+            sourceApplication: "Pocket Financer",
+            sourceChannel: .manual,
+            sender: "Manual Entry",
+            rawBody: summaryBody,
+            receivedAt: occurredAt,
+            now: now
+        )
+        alert.status = .imported
+        alert.parserName = "manual_entry"
+        modelContext.insert(alert)
+
+        let transaction = Transaction(
+            amountMinorUnits: amountMinorUnits,
+            currencyCode: normalizedCurrency,
+            merchant: trimmedCounterparty,
+            occurredAt: occurredAt,
+            direction: direction,
+            accountID: resolvedAccount?.id,
+            accountLabel: resolvedAccount.map { TransactionAccountFilter.displayLabel(for: $0) },
+            isEdited: false,
+            parserName: "manual_entry",
+            reviewState: .confirmed,
+            sourceAlertID: alert.id,
+            amountEvidenceText: formattedAmount,
+            dateEvidenceText: nil,
+            now: now
+        )
+        modelContext.insert(transaction)
+        alert.transactionID = transaction.id
+        modelContext.insert(
+            SmsTransactionRevision(
+                transactionID: transaction.id,
+                sourceAlertID: alert.id,
+                stableEventID: transaction.id,
+                revision: 0,
+                previousRevisionID: nil,
+                operationID: nil,
+                feedbackActionID: nil,
+                amountMinorUnits: amountMinorUnits,
+                currencyCode: normalizedCurrency,
+                currencyScale: scale,
+                direction: direction.rawValue,
+                merchant: trimmedCounterparty,
+                accountID: resolvedAccount?.id,
+                occurredAt: occurredAt,
+                provenance: "manual_entry",
+                isCurrentProjection: true,
+                createdAt: now
+            )
+        )
+        modelContext.insert(
+            TransactionLinkedAlert(
+                transactionID: transaction.id,
+                sourceAlertID: alert.id,
+                sourceChannel: .manual,
+                sourceApplication: "Pocket Financer",
+                sender: "Manual Entry",
+                rawBody: summaryBody,
+                receivedAt: occurredAt,
+                isPrimary: true,
+                createdAt: now
+            )
+        )
+        try saveOrRollback()
+        return transaction.id
+    }
+
+    func renameAccount(
+        accountID: UUID,
+        newName: String,
+        newBank: String? = nil,
+        now: Date = .now
+    ) throws {
+        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { throw SmsProcessingStoreError.invalidCommand }
+        let targetID = accountID
+        guard
+            let account = try modelContext.fetch(
+                FetchDescriptor<Account>(predicate: #Predicate { $0.id == targetID })
+            ).first
+        else { throw SmsProcessingStoreError.invalidCommand }
+        account.name = trimmedName
+        if let newBank {
+            let trimmedBank = newBank.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedBank.isEmpty {
+                account.bank = trimmedBank
+            }
+        }
+        account.updatedAt = now
+        let updatedLabel = TransactionAccountFilter.displayLabel(for: account)
+        let linkedTransactions = try modelContext.fetch(
+            FetchDescriptor<Transaction>(predicate: #Predicate { $0.accountID == targetID })
+        )
+        for tx in linkedTransactions {
+            tx.accountLabel = updatedLabel
+            tx.updatedAt = now
+        }
+        try saveOrRollback()
+    }
+
+    func mergeAccounts(
+        sourceAccountID: UUID,
+        into targetAccountID: UUID,
+        now: Date = .now
+    ) throws {
+        guard sourceAccountID != targetAccountID else {
+            throw SmsProcessingStoreError.invalidCommand
+        }
+        let srcID = sourceAccountID
+        let dstID = targetAccountID
+        guard
+            let source = try modelContext.fetch(
+                FetchDescriptor<Account>(predicate: #Predicate { $0.id == srcID })
+            ).first,
+            let target = try modelContext.fetch(
+                FetchDescriptor<Account>(predicate: #Predicate { $0.id == dstID })
+            ).first
+        else { throw SmsProcessingStoreError.invalidCommand }
+
+        if target.suffix == nil, let sourceSuffix = source.suffix, !sourceSuffix.isEmpty {
+            target.suffix = sourceSuffix
+        }
+        if source.resolutionKind.precedenceRank > target.resolutionKind.precedenceRank {
+            target.resolutionKind = source.resolutionKind
+            target.kind = source.kind
+        }
+        target.updatedAt = now
+
+        let updatedLabel = TransactionAccountFilter.displayLabel(for: target)
+        for tx in try modelContext.fetch(
+            FetchDescriptor<Transaction>(predicate: #Predicate { $0.accountID == srcID })
+        ) {
+            tx.accountID = dstID
+            tx.accountLabel = updatedLabel
+            tx.updatedAt = now
+        }
+        for rev in try modelContext.fetch(
+            FetchDescriptor<SmsTransactionRevision>(predicate: #Predicate { $0.accountID == srcID })
+        ) {
+            rev.accountID = dstID
+        }
+
+        let targetAliasHashes = Set(
+            try modelContext.fetch(
+                FetchDescriptor<SmsAccountAlias>(predicate: #Predicate { $0.accountID == dstID })
+            ).map(\.normalizedAliasHash)
+        )
+        for alias in try modelContext.fetch(
+            FetchDescriptor<SmsAccountAlias>(predicate: #Predicate { $0.accountID == srcID })
+        ) {
+            if targetAliasHashes.contains(alias.normalizedAliasHash) {
+                modelContext.delete(alias)
+            } else {
+                alias.accountID = dstID
+            }
+        }
+        modelContext.delete(source)
+        try saveOrRollback()
+    }
+
+    func linkedAlerts(forTransactionID transactionID: UUID) throws -> [CrossSourceLinkedSourceSummary] {
+        let targetID = transactionID
+        return try modelContext.fetch(
+            FetchDescriptor<TransactionLinkedAlert>(
+                predicate: #Predicate { $0.transactionID == targetID },
+                sortBy: [SortDescriptor(\.receivedAt)]
+            )
+        ).map { linked in
+            CrossSourceLinkedSourceSummary(
+                sourceChannel: linked.sourceChannel,
+                sourceApplication: linked.sourceApplication,
+                sender: linked.sender,
+                receivedAt: linked.receivedAt,
+                referenceIDs: linked.referenceIDs,
+                embeddedTimestamp: linked.embeddedTimestampEpochMs.map {
+                    Date(timeIntervalSince1970: TimeInterval($0) / 1_000)
+                }
+            )
+        }
+    }
+
+    private func loadCrossSourceCandidates(
+        accountsByID: [UUID: Account]
+    ) throws -> [CrossSourceCandidate] {
+        let confirmedRaw = ReviewState.confirmed.rawValue
+        let confirmedTransactions = try modelContext.fetch(
+            FetchDescriptor<Transaction>(
+                predicate: #Predicate { $0.reviewStateRawValue == confirmedRaw }
+            )
+        )
+        let linkedByTxID = Dictionary(
+            grouping: try modelContext.fetch(FetchDescriptor<TransactionLinkedAlert>()),
+            by: \.transactionID
+        )
+        let alertsByID = Dictionary(
+            uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<InboxAlert>()).map { ($0.id, $0) }
+        )
+
+        return confirmedTransactions.map { tx in
+            let accountSummary = tx.accountID.flatMap { accountsByID[$0] }.map {
+                CrossSourceAccountSummary(
+                    id: $0.id,
+                    name: $0.name,
+                    bank: $0.bank,
+                    resolutionKind: $0.resolutionKind,
+                    suffix: $0.suffix
+                )
+            }
+            let explicitLinked = (linkedByTxID[tx.id] ?? []).map { linked in
+                CrossSourceLinkedSourceSummary(
+                    sourceChannel: linked.sourceChannel,
+                    sourceApplication: linked.sourceApplication,
+                    sender: linked.sender,
+                    receivedAt: linked.receivedAt,
+                    referenceIDs: linked.referenceIDs,
+                    embeddedTimestamp: linked.embeddedTimestampEpochMs.map {
+                        Date(timeIntervalSince1970: TimeInterval($0) / 1_000)
+                    }
+                )
+            }
+            let linkedSources: [CrossSourceLinkedSourceSummary]
+            if !explicitLinked.isEmpty {
+                linkedSources = explicitLinked
+            } else if let primaryAlert = alertsByID[tx.sourceAlertID] {
+                linkedSources = [
+                    CrossSourceLinkedSourceSummary(
+                        sourceChannel: primaryAlert.sourceChannel,
+                        sourceApplication: primaryAlert.sourceApplication,
+                        sender: primaryAlert.sender,
+                        receivedAt: primaryAlert.receivedAt,
+                        referenceIDs: CrossSourceMerger.extractReferenceIDs(from: primaryAlert.rawBody),
+                        embeddedTimestamp: CrossSourceMerger.extractEmbeddedTimestamp(
+                            from: primaryAlert.rawBody,
+                            referenceDate: primaryAlert.receivedAt
+                        )
+                    )
+                ]
+            } else {
+                linkedSources = []
+            }
+            return CrossSourceCandidate(
+                transactionID: tx.id,
+                sourceAlertID: tx.sourceAlertID,
+                amountMinorUnits: tx.amountMinorUnits,
+                currencyCode: tx.currencyCode,
+                direction: tx.direction,
+                counterparty: tx.merchant,
+                isEdited: tx.isEdited,
+                occurredAt: tx.occurredAt,
+                account: accountSummary,
+                linkedSources: linkedSources,
+                summary: DuplicateWindowTransactionSummary(
+                    id: tx.id,
+                    amountMinorUnits: tx.amountMinorUnits,
+                    currencyCode: tx.currencyCode,
+                    direction: tx.direction,
+                    merchant: tx.merchant,
+                    accountID: tx.accountID,
+                    accountLabel: tx.accountLabel,
+                    occurredAt: tx.occurredAt,
+                    sourceAlertID: tx.sourceAlertID
+                )
+            )
+        }
+    }
+
+    private func candidateSummariesByID(
+        for ids: [UUID]
+    ) throws -> [UUID: DuplicateWindowTransactionSummary] {
+        let idSet = Set(ids)
+        let transactions = try modelContext.fetch(FetchDescriptor<Transaction>())
+            .filter { idSet.contains($0.id) }
+        return Dictionary(
+            uniqueKeysWithValues: transactions.map { tx in
+                (
+                    tx.id,
+                    DuplicateWindowTransactionSummary(
+                        id: tx.id,
+                        amountMinorUnits: tx.amountMinorUnits,
+                        currencyCode: tx.currencyCode,
+                        direction: tx.direction,
+                        merchant: tx.merchant,
+                        accountID: tx.accountID,
+                        accountLabel: tx.accountLabel,
+                        occurredAt: tx.occurredAt,
+                        sourceAlertID: tx.sourceAlertID
+                    )
+                )
+            }
+        )
+    }
+
+    private func applyCrossSourceMerge(
+        into transaction: Transaction,
+        incomingAlert: InboxAlert,
+        incomingCounterparty: String?,
+        incomingAccountID: UUID?,
+        occurredAt: Date,
+        now: Date
+    ) throws {
+        let txID = transaction.id
+        let alertID = incomingAlert.id
+        let existingLinks = try modelContext.fetch(
+            FetchDescriptor<TransactionLinkedAlert>(
+                predicate: #Predicate { $0.transactionID == txID && $0.sourceAlertID == alertID }
+            )
+        )
+        if existingLinks.isEmpty {
+            let embedded = CrossSourceMerger.extractEmbeddedTimestamp(
+                from: incomingAlert.rawBody,
+                referenceDate: occurredAt
+            )
+            modelContext.insert(
+                TransactionLinkedAlert(
+                    transactionID: transaction.id,
+                    sourceAlertID: incomingAlert.id,
+                    sourceChannel: incomingAlert.sourceChannel,
+                    sourceApplication: incomingAlert.sourceApplication,
+                    sender: incomingAlert.sender,
+                    rawBody: incomingAlert.rawBody,
+                    receivedAt: occurredAt,
+                    isPrimary: false,
+                    referenceIDs: CrossSourceMerger.extractReferenceIDs(from: incomingAlert.rawBody),
+                    embeddedTimestampEpochMs: embedded.map {
+                        Int64(($0.timeIntervalSince1970 * 1_000).rounded(.towardZero))
+                    },
+                    createdAt: now
+                )
+            )
+        }
+
+        // Human-edited fields beat late background enrichment (Operational Nuance #4).
+        if !transaction.isEdited {
+            if let incomingAccountID {
+                let targetAccountID = incomingAccountID
+                if let incomingAccount = try modelContext.fetch(
+                    FetchDescriptor<Account>(predicate: #Predicate { $0.id == targetAccountID })
+                ).first {
+                    let currentAccount: Account?
+                    if let existingAccountID = transaction.accountID {
+                        let currentID = existingAccountID
+                        currentAccount = try modelContext.fetch(
+                            FetchDescriptor<Account>(predicate: #Predicate { $0.id == currentID })
+                        ).first
+                    } else {
+                        currentAccount = nil
+                    }
+                    let currentRank = currentAccount?.resolutionKind.precedenceRank ?? 0
+                    if incomingAccount.resolutionKind.precedenceRank > currentRank {
+                        transaction.accountID = incomingAccount.id
+                        transaction.accountLabel = TransactionAccountFilter.displayLabel(for: incomingAccount)
+                    }
+                }
+            }
+            if let incomingCounterparty = incomingCounterparty?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                !incomingCounterparty.isEmpty,
+                incomingCounterparty != "Unspecified counterparty",
+                transaction.merchant == "Unspecified counterparty"
+            {
+                transaction.merchant = incomingCounterparty
+            }
+            transaction.updatedAt = now
+        }
+
+        incomingAlert.transactionID = transaction.id
+        incomingAlert.status = .imported
+        incomingAlert.lastErrorCode = nil
+        incomingAlert.rejectionCode = nil
+        incomingAlert.updatedAt = now
     }
 
     func settleDiscarded(

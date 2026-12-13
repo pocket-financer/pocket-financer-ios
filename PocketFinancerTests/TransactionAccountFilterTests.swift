@@ -475,7 +475,7 @@ final class TransactionAccountFilterTests: XCTestCase {
             ),
             TransactionEmptyState(
                 title: "No matches",
-                detail: "Try a different merchant or account.",
+                detail: "Try a different counterparty or account.",
                 actionTitle: nil
             )
         )

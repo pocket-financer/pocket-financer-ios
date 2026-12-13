@@ -233,6 +233,6 @@ final class LiveEngineCoordinatorTests: XCTestCase {
         coordinator.finishSession(sessionToken)
         XCTAssertNil(coordinator.activeAlert)
         XCTAssertFalse(coordinator.isActive)
-        XCTAssertEqual(alert.status, .needsReview)
+        XCTAssertEqual(alert.status, .imported)
     }
 }

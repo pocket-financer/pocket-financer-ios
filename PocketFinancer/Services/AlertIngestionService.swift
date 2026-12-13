@@ -11,6 +11,7 @@ enum IngestionDisposition: String, Sendable {
     case rejected
     case duplicate
     case ignoredEmpty = "ignored_empty"
+    case ignoredSelf = "ignored_self"
 }
 
 struct IngestionReceipt: Equatable, Sendable {
@@ -35,6 +36,8 @@ struct IngestionReceipt: Equatable, Sendable {
             "A similar alert was saved for duplicate review. Its original evidence was preserved."
         case .ignoredEmpty:
             "Ignored empty alert message."
+        case .ignoredSelf:
+            "Ignored notification from Pocket Financer."
         }
     }
 }
@@ -94,6 +97,19 @@ nonisolated struct AlertIngestionLiveObserver: Sendable {
     let onStart: @MainActor @Sendable (UUID, String, String, Int, Int) -> Void
     let onFinish: @MainActor @Sendable (UUID) -> Void
     let makeStageObserver: @MainActor @Sendable (UUID) -> any SmsProcessingObserver
+    let onSourceMetadata: (@MainActor @Sendable (UUID, AlertSourceChannel, String?) -> Void)?
+
+    init(
+        onStart: @escaping @MainActor @Sendable (UUID, String, String, Int, Int) -> Void,
+        onFinish: @escaping @MainActor @Sendable (UUID) -> Void,
+        makeStageObserver: @escaping @MainActor @Sendable (UUID) -> any SmsProcessingObserver,
+        onSourceMetadata: (@MainActor @Sendable (UUID, AlertSourceChannel, String?) -> Void)? = nil
+    ) {
+        self.onStart = onStart
+        self.onFinish = onFinish
+        self.makeStageObserver = makeStageObserver
+        self.onSourceMetadata = onSourceMetadata
+    }
 }
 
 @MainActor
@@ -105,7 +121,7 @@ final class AlertIngestionService {
 
     private let context: ModelContext
     private let contextSaver: @MainActor (ModelContext) throws -> Void
-    private let smsExtractor: any FoundationSmsExtracting
+    private let smsExtractor: any AlertExtracting
     private let extractorEligibilityOverride: Bool?
     private let liveObserver: AlertIngestionLiveObserver?
 
@@ -150,7 +166,7 @@ final class AlertIngestionService {
     init(
         context: ModelContext,
         contextSaver: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() },
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         extractorEligibilityOverride: Bool? = nil,
         liveObserver: AlertIngestionLiveObserver? = nil
     ) {
@@ -167,15 +183,20 @@ final class AlertIngestionService {
 
     static func enqueueLive(
         body: String,
+        title: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
+        sourceChannel: AlertSourceChannel? = nil,
         discardPrefilterExcluded: Bool = false,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
     ) async throws -> IngestionReceipt {
+        if origin == .shortcut && AlertSourceIdentity.isSelfNotification(sourceApplication: sourceApplication) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredSelf)
+        }
         if isEmptyBody(body) {
             return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
         }
@@ -190,25 +211,32 @@ final class AlertIngestionService {
         let service = AlertIngestionService(context: database.container.mainContext)
         return try service.enqueue(
             body: body,
+            title: title,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
             origin: origin,
+            sourceChannel: sourceChannel,
             discardPrefilterExcluded: discardPrefilterExcluded
         )
     }
 
     static func ingestLive(
         body: String,
+        title: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
-        smsExtractor: any FoundationSmsExtracting = FoundationSmsExtractor(),
+        sourceChannel: AlertSourceChannel? = nil,
+        smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
     ) async throws -> IngestionReceipt {
+        if origin == .shortcut && AlertSourceIdentity.isSelfNotification(sourceApplication: sourceApplication) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredSelf)
+        }
         if isEmptyBody(body) {
             return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
         }
@@ -225,10 +253,12 @@ final class AlertIngestionService {
             smsExtractor: smsExtractor
         ).ingest(
             body: body,
+            title: title,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
-            origin: origin
+            origin: origin,
+            sourceChannel: sourceChannel
         )
     }
 
@@ -251,28 +281,45 @@ final class AlertIngestionService {
     /// tombstones so they never inflate pending counts or trigger daily sync reminders.
     func enqueue(
         body: String,
+        title: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
+        sourceChannel: AlertSourceChannel? = nil,
         discardPrefilterExcluded: Bool = false
     ) throws -> IngestionReceipt {
+        if origin == .shortcut && AlertSourceIdentity.isSelfNotification(sourceApplication: sourceApplication) {
+            return IngestionReceipt(alertID: UUID(), disposition: .ignoredSelf)
+        }
         if Self.isEmptyBody(body) {
             return IngestionReceipt(alertID: UUID(), disposition: .ignoredEmpty)
         }
+        let resolvedChannel = AlertSourceIdentity.resolveSourceChannel(
+            sourceApplication: sourceApplication,
+            title: title,
+            origin: origin,
+            explicitChannel: sourceChannel
+        )
+        let canonicalBody = AlertSourceIdentity.canonicalAlertBody(
+            body: body,
+            title: title,
+            sourceApplication: sourceApplication,
+            channel: resolvedChannel
+        )
         let resolvedSender = sender ?? ""
         let resolvedDate = receivedAt ?? .now
         guard
-            body.utf8.count <= Self.maximumBodyBytes,
+            canonicalBody.utf8.count <= Self.maximumBodyBytes,
             resolvedSender.utf8.count <= Self.maximumSenderBytes,
             (sourceApplication?.utf8.count ?? 0) <= Self.maximumSourceApplicationBytes
         else {
             throw AlertIngestionError.inputTooLarge
         }
-        let digest = AlertSourceIdentity.contentDigest(sender: resolvedSender, body: body)
+        let digest = AlertSourceIdentity.contentDigest(sender: resolvedSender, body: canonicalBody)
         let sourceIdentity = AlertSourceIdentity.fingerprint(
             sender: resolvedSender,
-            body: body,
+            body: canonicalBody,
             receivedAt: resolvedDate,
             sourceApplication: sourceApplication
         )
@@ -289,13 +336,14 @@ final class AlertIngestionService {
             contentDigest: digest,
             origin: origin,
             sourceApplication: sourceApplication,
+            sourceChannel: resolvedChannel,
             sender: resolvedSender,
-            rawBody: body,
+            rawBody: canonicalBody,
             receivedAt: resolvedDate
         )
         let prefilterExclusion: SmsPrefilter.Reason?
         if discardPrefilterExcluded {
-            let evaluation = SmsPrefilter.evaluate(body)
+            let evaluation = SmsPrefilter.evaluate(canonicalBody)
             prefilterExclusion = evaluation.decision == .exclude ? evaluation.reason : nil
         } else {
             prefilterExclusion = nil
@@ -331,17 +379,21 @@ final class AlertIngestionService {
 
     func ingest(
         body: String,
+        title: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
-        origin: AlertOrigin
+        origin: AlertOrigin,
+        sourceChannel: AlertSourceChannel? = nil
     ) async throws -> IngestionReceipt {
         let queued = try enqueue(
             body: body,
+            title: title,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
-            origin: origin
+            origin: origin,
+            sourceChannel: sourceChannel
         )
         guard queued.disposition == .queued, let alert = try findAlert(id: queued.alertID) else {
             return queued
@@ -516,7 +568,7 @@ final class AlertIngestionService {
                     case .duplicate:
                         processed += 1
                         duplicates += 1
-                    case .queued, .alreadyProcessing, .processingIncomplete, .ignoredEmpty:
+                    case .queued, .alreadyProcessing, .processingIncomplete, .ignoredEmpty, .ignoredSelf:
                         break
                     }
                 }
@@ -649,6 +701,11 @@ final class AlertIngestionService {
                 batchIndex,
                 batchTotal
             )
+            liveObserver?.onSourceMetadata?(
+                alertID,
+                currentAlert.sourceChannel,
+                currentAlert.sourceApplication
+            )
             defer { liveObserver?.onFinish(alertID) }
             let coordinator = SmsProcessingCoordinator(
                 store: processingStore,
@@ -656,6 +713,17 @@ final class AlertIngestionService {
                 accountResolver: { evidence in
                     let lookupContext = ModelContext(self.context.container)
                     return try GroundedAccountResolver(context: lookupContext).resolve(evidence)
+                },
+                contextualAccountResolver: { reference, sourceEvidence in
+                    let lookupContext = ModelContext(self.context.container)
+                    return try GroundedAccountResolver(context: lookupContext).resolveOrCreate(
+                        reference: reference,
+                        sourceApplication: sourceEvidence.sourceApplication,
+                        sender: sourceEvidence.sender,
+                        rawBody: sourceEvidence.body,
+                        allowsAutomaticAccountCreation: true,
+                        allowsSourceAppAccountFallback: true
+                    )
                 }
             )
             let stageObserver = liveObserver?.makeStageObserver(alertID) ?? NoOpSmsProcessingObserver()

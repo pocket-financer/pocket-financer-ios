@@ -17,6 +17,7 @@ struct SettingsView: View {
     @PrimaryCurrencyState private var primaryCurrencyState
     @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
     @Query private var alerts: [InboxAlert]
+    @Query(sort: \Account.name) private var accounts: [Account]
     @State private var modelDiagnostic: ModelDiagnostic?
     @State private var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     @State private var diagnosticsExpanded = false
@@ -41,6 +42,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     currencyAndAppearanceSection
+                    accountsSection
                     shortcutsIngestionSection
                     onDeviceAISection
                     dataAndPrivacySection
@@ -232,6 +234,38 @@ struct SettingsView: View {
         }
     }
 
+    private var accountsSection: some View {
+        settingsSection("ACCOUNTS") {
+            NavigationLink {
+                AccountsManagementView()
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Manage Accounts")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text(
+                            accounts.isEmpty
+                                ? "Auto-created from Apple Pay, notifications & SMS"
+                                : "Rename or merge \(accounts.count) local account\(accounts.count == 1 ? "" : "s")"
+                        )
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                }
+                .padding(14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-manage-accounts-link")
+        }
+    }
+
     private var shortcutsIngestionSection: some View {
         settingsSection("ALERT PROCESSING & SHORTCUTS") {
             VStack(spacing: 0) {
@@ -324,7 +358,7 @@ struct SettingsView: View {
                             Text("Automation Setup")
                                 .font(DirectionBFont.bodyMedium)
                                 .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text("Configure Message trigger in Apple Shortcuts")
+                            Text("Apple Pay, iOS 26 App Notifications & optional Bank SMS")
                                 .font(DirectionBFont.caption)
                                 .foregroundStyle(DirectionBColor.inkMuted)
                         }
@@ -900,58 +934,90 @@ struct AutomationSetupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                sectionCard("MESSAGE AUTOMATION") {
+                sectionCard("1 · APPLE PAY (RECOMMENDED · INSTANT)") {
                     VStack(alignment: .leading, spacing: 12) {
-                        AutomationStep(number: 1, text: "Open Shortcuts and tap the Automation tab at the bottom.")
+                        Label("Zero-AI background logging on every Wallet tap", systemImage: "creditcard.and.123")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.green)
+
+                        AutomationStep(number: 1, text: "Open Shortcuts → Automation → New Automation → Transaction.")
                         AutomationStep(
                             number: 2,
                             text:
-                                "Tap New Automation, or + if you already have one, then choose Message "
-                                + "under Communication."
+                                "Select your Apple Wallet cards/passes, choose Run Immediately, "
+                                + "and open a New Blank Automation."
                         )
                         AutomationStep(
                             number: 3,
-                            text:
-                                "Set Message Contains to debited, leave Sender empty, choose Run Immediately, "
-                                + "then continue to a New Blank Automation. Do not choose Find Messages."
+                            text: "Add Pocket Financer → Import Wallet Transaction."
                         )
                         AutomationStep(
                             number: 4,
                             text:
-                                "Tap Add Action, open Apps → Pocket Financer, and add Import Transaction Alert. "
-                                + "Searching that exact action name also works."
+                                "Map Amount → Shortcut Input Amount, Counterparty / Merchant → Merchant, "
+                                + "and Card or Pass → Card or Pass."
+                        )
+                    }
+                    .padding(14)
+                }
+
+                sectionCard("2 · iOS 26 APP NOTIFICATIONS (GLOBAL & UPI)") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Google Pay, PhonePe, Revolut, Monzo, Chase & Mail", systemImage: "bell.badge")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.vermilion)
+
+                        AutomationStep(
+                            number: 1,
+                            text: "In Shortcuts → Automation, tap New Automation → Notification (iOS 26+)."
                         )
                         AutomationStep(
-                            number: 5,
+                            number: 2,
                             text:
-                                "Clear the Message Body slot, then insert the Shortcut Input variable and select "
-                                + "its Content property. Do not insert either variable a second time. "
-                                + "Leave Sender and Received At empty."
+                                "Select your banking, wallet, or UPI apps. Do NOT select Pocket Financer "
+                                + "to avoid feedback loops."
                         )
                         AutomationStep(
-                            number: 6,
-                            text: "Confirm the action reads Import transaction alert from Content, then tap Done."
+                            number: 3,
+                            text: "Choose Run Immediately, then add Pocket Financer → Import Transaction Alert."
+                        )
+                        AutomationStep(
+                            number: 4,
+                            text:
+                                "Map Message Body → Notification Body, Notification Title → Title, "
+                                + "and Source Application → App Name."
+                        )
+                    }
+                    .padding(14)
+                }
+
+                sectionCard("3 · OPTIONAL BANK SMS (MESSAGE TRIGGER)") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Optional — skip if your banks already send push alerts", systemImage: "message")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+
+                        AutomationStep(
+                            number: 1,
+                            text:
+                                "Create a Message automation with Message Contains set to a currency or verb "
+                                + "(e.g. Rs, INR, ₹, debited, or USD). Leave Sender empty and choose Run Immediately."
+                        )
+                        AutomationStep(
+                            number: 2,
+                            text:
+                                "Add Import Transaction Alert, set Message Body to Shortcut Input → Content once, "
+                                + "and leave Sender / Received At / Source Application blank."
                         )
 
                         Text(
-                            "Start with one synthetic incoming message. The app uses the time it receives the alert "
-                                + "when the Message trigger has no date field."
+                            "When both a Wallet/App alert and a Bank SMS arrive for the same payment, "
+                                + "Pocket Financer merges them locally with zero double counting."
                         )
                         .font(DirectionBFont.caption)
                         .foregroundStyle(DirectionBColor.inkMuted)
                         .padding(.top, 4)
                     }
-                    .padding(14)
-                }
-
-                sectionCard("SENDER-INDEPENDENT COVERAGE") {
-                    Text(
-                        "After the first test works, add Message automations for the currency markers your bank "
-                            + "alerts use (for example Rs, INR, and ₹, or $, USD, and EUR). Do not add a Sender "
-                            + "condition. Pocket Financer filters non-transactions locally and deduplicates matches."
-                    )
-                    .font(DirectionBFont.caption)
-                    .foregroundStyle(DirectionBColor.inkMuted)
                     .padding(14)
                 }
 

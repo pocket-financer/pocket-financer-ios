@@ -9,9 +9,9 @@ final class SmsPrefilterTests: XCTestCase {
         let root = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         )
-        XCTAssertEqual(SmsPrefilter.policyID, "sms-prefilter/1")
+        XCTAssertEqual(SmsPrefilter.policyID, "pocketfinancer.alert-prefilter/2")
         let vectors = try XCTUnwrap(root["vectors"] as? [[String: Any]])
-        XCTAssertEqual(vectors.count, 64)
+        XCTAssertEqual(vectors.count, 75)
 
         for vector in vectors {
             let id = try XCTUnwrap(vector["id"] as? String)
