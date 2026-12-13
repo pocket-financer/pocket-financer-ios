@@ -457,7 +457,11 @@ final class AppStartupAndStorageTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
-        let legacySchema = Schema([InboxAlert.self, PocketFinancer.Transaction.self, Account.self])
+        let legacySchema = Schema([
+            PocketFinancerSchemaV7.InboxAlert.self,
+            PocketFinancer.Transaction.self,
+            PocketFinancerSchemaV7.Account.self,
+        ])
         let expectedID = UUID()
 
         try autoreleasepool {
@@ -471,7 +475,7 @@ final class AppStartupAndStorageTests: XCTestCase {
             let container = try ModelContainer(for: legacySchema, configurations: configuration)
             let context = container.mainContext
             context.insert(
-                InboxAlert(
+                PocketFinancerSchemaV7.InboxAlert(
                     id: expectedID,
                     sourceIdentity: "synthetic-pre-baseline-source",
                     contentDigest: "synthetic-pre-baseline-digest",
@@ -509,7 +513,9 @@ final class AppStartupAndStorageTests: XCTestCase {
                     cloudKitDatabase: .none
                 )
                 let container = try ModelContainer(for: legacySchema, configurations: configuration)
-                let alerts = try container.mainContext.fetch(FetchDescriptor<InboxAlert>())
+                let alerts = try container.mainContext.fetch(
+                    FetchDescriptor<PocketFinancerSchemaV7.InboxAlert>()
+                )
 
                 XCTAssertEqual(alerts.count, 1)
                 XCTAssertEqual(alerts.first?.id, expectedID)

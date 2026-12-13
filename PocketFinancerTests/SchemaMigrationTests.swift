@@ -27,7 +27,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-source",
                 contentDigest: "migration-digest",
                 origin: .manual,
@@ -75,7 +75,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-v2-source",
                 contentDigest: "migration-v2-digest",
                 origin: .manual,
@@ -139,7 +139,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 sourceIdentity: "migration-v3-source",
                 contentDigest: "migration-v3-digest",
                 origin: .manual,
@@ -210,7 +210,7 @@ final class SchemaMigrationTests: XCTestCase {
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
             context.insert(
-                InboxAlert(
+                PocketFinancerSchemaV7.InboxAlert(
                     id: alertID,
                     sourceIdentity: "v4-synthetic-source",
                     contentDigest: "v4-synthetic-digest",
@@ -322,7 +322,7 @@ final class SchemaMigrationTests: XCTestCase {
             )
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
-            let alert = InboxAlert(
+            let alert = PocketFinancerSchemaV7.InboxAlert(
                 id: alertID,
                 sourceIdentity: "migration-v6-source",
                 contentDigest: "migration-v6-digest",
@@ -414,7 +414,7 @@ final class SchemaMigrationTests: XCTestCase {
             let container = try ModelContainer(for: schema, configurations: configuration)
             let context = container.mainContext
             context.insert(
-                InboxAlert(
+                PocketFinancerSchemaV7.InboxAlert(
                     id: alertID,
                     sourceIdentity: "migration-v7-source",
                     contentDigest: "migration-v7-digest",
@@ -426,7 +426,7 @@ final class SchemaMigrationTests: XCTestCase {
                 )
             )
             context.insert(
-                Account(
+                PocketFinancerSchemaV7.Account(
                     id: accountID,
                     name: "HDFC ••0000",
                     bank: "HDFC Bank",

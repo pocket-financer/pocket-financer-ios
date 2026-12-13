@@ -90,7 +90,9 @@ nonisolated enum AccountResolutionKind: String, CaseIterable, Codable, Identifia
 
     var precedenceRank: Int {
         switch self {
-        case .bankAccount, .card, .vpa:
+        case .bankAccount, .card:
+            4
+        case .vpa:
             3
         case .walletPass:
             2

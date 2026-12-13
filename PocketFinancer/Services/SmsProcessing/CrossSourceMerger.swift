@@ -247,7 +247,13 @@ nonisolated enum CrossSourceMerger {
         let incomingRank = incoming.resolutionKind.precedenceRank
         let candidateRank = candidate.resolutionKind.precedenceRank
 
-        if incomingRank == 3 && candidateRank == 3 {
+        if incomingRank >= 3 && candidateRank >= 3 {
+            // Bank/card alerts can upgrade a VPA account (different resolution kind).
+            if incoming.resolutionKind == .vpa || candidate.resolutionKind == .vpa,
+                incoming.resolutionKind != candidate.resolutionKind
+            {
+                return true
+            }
             let incSuffix = normalizedSuffix(incoming.suffix)
             let candSuffix = normalizedSuffix(candidate.suffix)
             if let incSuffix, let candSuffix {

@@ -5,7 +5,7 @@ enum PocketFinancerSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
 
     static var models: [any PersistentModel.Type] {
-        [InboxAlert.self, Transaction.self, Account.self]
+        [PocketFinancerSchemaV7.InboxAlert.self, Transaction.self, PocketFinancerSchemaV7.Account.self]
     }
 }
 
@@ -13,7 +13,12 @@ enum PocketFinancerSchemaV2: VersionedSchema {
     static let versionIdentifier = Schema.Version(2, 0, 0)
 
     static var models: [any PersistentModel.Type] {
-        [InboxAlert.self, Transaction.self, Account.self, ExtractionRun.self]
+        [
+            PocketFinancerSchemaV7.InboxAlert.self,
+            Transaction.self,
+            PocketFinancerSchemaV7.Account.self,
+            ExtractionRun.self,
+        ]
     }
 }
 
@@ -22,9 +27,9 @@ enum PocketFinancerSchemaV3: VersionedSchema {
 
     static var models: [any PersistentModel.Type] {
         [
-            InboxAlert.self,
+            PocketFinancerSchemaV7.InboxAlert.self,
             Transaction.self,
-            Account.self,
+            PocketFinancerSchemaV7.Account.self,
             ExtractionRun.self,
             StructuredGenerationSnapshot.self,
         ]
@@ -36,9 +41,9 @@ enum PocketFinancerSchemaV4: VersionedSchema {
 
     static var models: [any PersistentModel.Type] {
         [
-            InboxAlert.self,
+            PocketFinancerSchemaV7.InboxAlert.self,
             Transaction.self,
-            Account.self,
+            PocketFinancerSchemaV7.Account.self,
             ExtractionRun.self,
             StructuredGenerationSnapshot.self,
             DeterministicFilterRun.self,
@@ -106,9 +111,9 @@ enum PocketFinancerSchemaV5: VersionedSchema {
 
     static var models: [any PersistentModel.Type] {
         [
-            InboxAlert.self,
+            PocketFinancerSchemaV7.InboxAlert.self,
             Transaction.self,
-            Account.self,
+            PocketFinancerSchemaV7.Account.self,
             ExtractionRun.self,
             StructuredGenerationSnapshot.self,
             DeterministicFilterRun.self,
@@ -134,9 +139,9 @@ enum PocketFinancerSchemaV6: VersionedSchema {
 
     static var models: [any PersistentModel.Type] {
         [
-            InboxAlert.self,
+            PocketFinancerSchemaV7.InboxAlert.self,
             Transaction.self,
-            Account.self,
+            PocketFinancerSchemaV7.Account.self,
             ExtractionRun.self,
             StructuredGenerationSnapshot.self,
             DeterministicFilterRun.self,
@@ -161,6 +166,88 @@ enum PocketFinancerSchemaV6: VersionedSchema {
 /// snapshots retain their versioned payloads and are never reinterpreted.
 enum PocketFinancerSchemaV7: VersionedSchema {
     static let versionIdentifier = Schema.Version(7, 0, 0)
+
+    /// Frozen pre-V8 shape (no `sourceChannelRawValue`). Keeps existing
+    /// V1..V7 SQLite stores recognizable during lightweight migration to V8.
+    @Model
+    final class InboxAlert {
+        @Attribute(.unique) var id: UUID
+        var sourceIdentity: String
+        var contentDigest: String
+        var originRawValue: String
+        var sourceApplication: String?
+        var normalizedSender: String
+        var sender: String
+        var rawBody: String
+        var receivedAt: Date
+        var createdAt: Date
+        var updatedAt: Date
+        var statusRawValue: String
+        var attemptCount: Int
+        var lastAttemptAt: Date?
+        var lastErrorCode: String?
+        var rejectionCode: String?
+        var duplicateOfAlertID: UUID?
+        var parserName: String?
+        var transactionID: UUID?
+
+        init(
+            id: UUID = UUID(),
+            sourceIdentity: String,
+            contentDigest: String,
+            origin: AlertOrigin,
+            sourceApplication: String?,
+            sender: String,
+            rawBody: String,
+            receivedAt: Date,
+            now: Date = .now
+        ) {
+            self.id = id
+            self.sourceIdentity = sourceIdentity
+            self.contentDigest = contentDigest
+            self.originRawValue = origin.rawValue
+            self.sourceApplication = sourceApplication
+            self.normalizedSender = AlertSourceIdentity.normalizedSender(sender)
+            self.sender = sender
+            self.rawBody = rawBody
+            self.receivedAt = receivedAt
+            self.createdAt = now
+            self.updatedAt = now
+            self.statusRawValue = AlertStatus.pending.rawValue
+            self.attemptCount = 0
+        }
+    }
+
+    /// Frozen pre-V8 shape (no `accountKindRawValue`). Keeps existing
+    /// V1..V7 SQLite stores recognizable during lightweight migration to V8.
+    @Model
+    final class Account {
+        @Attribute(.unique) var id: UUID
+        var name: String
+        var bank: String
+        var kindRawValue: String
+        var suffix: String?
+        var createdAt: Date
+        var updatedAt: Date
+
+        init(
+            id: UUID = UUID(),
+            name: String,
+            bank: String,
+            kind: AccountKind,
+            suffix: String?,
+            now: Date = .now
+        ) {
+            self.id = id
+            self.name = name
+            self.bank = bank
+            self.kindRawValue = kind.rawValue
+            self.suffix = suffix
+            self.createdAt = now
+            self.updatedAt = now
+        }
+    }
+
     static var models: [any PersistentModel.Type] {
         PocketFinancerSchemaV6.models + [SmsContractReleaseState.self]
     }
@@ -171,7 +258,29 @@ enum PocketFinancerSchemaV7: VersionedSchema {
 enum PocketFinancerSchemaV8: VersionedSchema {
     static let versionIdentifier = Schema.Version(8, 0, 0)
     static var models: [any PersistentModel.Type] {
-        PocketFinancerSchemaV7.models + [TransactionLinkedAlert.self]
+        [
+            InboxAlert.self,
+            Transaction.self,
+            Account.self,
+            ExtractionRun.self,
+            StructuredGenerationSnapshot.self,
+            DeterministicFilterRun.self,
+            SmsSourceMetadataEvent.self,
+            SmsProcessingOperation.self,
+            SmsProcessingAnalysis.self,
+            SmsSelectorAttempt.self,
+            SmsProcessingTraceEvent.self,
+            SmsReconstructedResult.self,
+            SmsPersistenceDecision.self,
+            SmsReviewCase.self,
+            SmsUserFeedbackEvent.self,
+            SmsTransactionRevision.self,
+            SmsAccountAlias.self,
+            SmsLegacyTransactionSnapshot.self,
+            SmsTraceImportReceipt.self,
+            SmsContractReleaseState.self,
+            TransactionLinkedAlert.self,
+        ]
     }
 }
 

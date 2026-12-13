@@ -698,6 +698,40 @@ final class AlertPipelineV2AndWalletTests: XCTestCase {
         let linkedFinal = try await store.linkedAlerts(forTransactionID: mergedTx.id)
         XCTAssertEqual(linkedFinal.count, 4)
     }
+
+    func testPrecedenceRankAndVpaUpgradeCompatibilityMatchContract() {
+        XCTAssertEqual(AccountResolutionKind.bankAccount.precedenceRank, 4)
+        XCTAssertEqual(AccountResolutionKind.card.precedenceRank, 4)
+        XCTAssertEqual(AccountResolutionKind.vpa.precedenceRank, 3)
+        XCTAssertEqual(AccountResolutionKind.walletPass.precedenceRank, 2)
+        XCTAssertEqual(AccountResolutionKind.paymentApp.precedenceRank, 1)
+
+        let vpaAccount = CrossSourceAccountSummary(
+            id: UUID(),
+            name: "user@okhdfcbank",
+            bank: "HDFC",
+            resolutionKind: .vpa,
+            suffix: nil
+        )
+        let bankAccount = CrossSourceAccountSummary(
+            id: UUID(),
+            name: "HDFC ••4821",
+            bank: "HDFC",
+            resolutionKind: .bankAccount,
+            suffix: "4821"
+        )
+        let otherBankAccount = CrossSourceAccountSummary(
+            id: UUID(),
+            name: "ICICI ••9999",
+            bank: "ICICI",
+            resolutionKind: .bankAccount,
+            suffix: "9999"
+        )
+        XCTAssertTrue(CrossSourceMerger.areAccountsCompatible(incoming: bankAccount, candidate: vpaAccount))
+        XCTAssertFalse(
+            CrossSourceMerger.areAccountsCompatible(incoming: bankAccount, candidate: otherBankAccount)
+        )
+    }
 }
 
 private struct CrossSourceMockExtractor: AlertExtracting {
