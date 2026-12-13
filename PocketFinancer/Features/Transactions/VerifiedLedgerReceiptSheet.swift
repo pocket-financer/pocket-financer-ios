@@ -9,6 +9,7 @@ struct VerifiedLedgerReceiptSheet: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var sourceAlert: InboxAlert?
+    @State private var linkedAlerts: [TransactionLinkedAlert] = []
     @State private var isEditing = false
     @State private var showingDeleteConfirmation = false
     @State private var isDeleting = false
@@ -206,44 +207,89 @@ struct VerifiedLedgerReceiptSheet: View {
     }
 
     private var localEvidenceSection: some View {
-        let trimmedSender = sourceAlert?.sender.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let rawBody = sourceAlert?.rawBody ?? ""
+        VStack(alignment: .leading, spacing: 8) {
+            let count = linkedAlerts.count
+            Text(
+                count > 1
+                    ? "MULTI-SOURCE LOCAL EVIDENCE (\(count))"
+                    : "SOURCE ALERT · LOCAL EVIDENCE"
+            )
+            .font(DirectionBFont.monoEyebrow)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .padding(.horizontal, 2)
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("SOURCE ALERT · LOCAL EVIDENCE")
-                .font(DirectionBFont.monoEyebrow)
-                .foregroundStyle(DirectionBColor.inkMuted)
-                .padding(.horizontal, 2)
-
-            VStack(alignment: .leading, spacing: 0) {
-                if !trimmedSender.isEmpty {
-                    HStack {
-                        Text("from")
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                        Spacer(minLength: 8)
-                        Text(trimmedSender)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                    }
-                    .font(DirectionBFont.monoEyebrow)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(DirectionBColor.surfaceRecessed)
-
-                    DirectionBHairlineRule()
+            if !linkedAlerts.isEmpty {
+                ForEach(linkedAlerts, id: \.id) { linked in
+                    evidenceCard(
+                        channel: linked.sourceChannel,
+                        sourceApplication: linked.sourceApplication,
+                        sender: linked.sender,
+                        receivedAt: linked.receivedAt,
+                        rawBody: linked.rawBody,
+                        isPrimary: linked.isPrimary
+                    )
                 }
-
-                Text(rawBody.isEmpty ? "Source alert evidence is unavailable." : rawBody)
-                    .font(DirectionBFont.monoToken)
-                    .foregroundStyle(rawBody.isEmpty ? DirectionBColor.inkMuted : DirectionBColor.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(14)
+            } else {
+                evidenceCard(
+                    channel: sourceAlert?.sourceChannel ?? .sms,
+                    sourceApplication: sourceAlert?.sourceApplication,
+                    sender: sourceAlert?.sender ?? "",
+                    receivedAt: sourceAlert?.receivedAt ?? transaction.occurredAt,
+                    rawBody: sourceAlert?.rawBody ?? "",
+                    isPrimary: true
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
         }
         .accessibilityIdentifier("receipt-local-evidence-card")
+    }
+
+    private func evidenceCard(
+        channel: AlertSourceChannel,
+        sourceApplication: String?,
+        sender: String,
+        receivedAt: Date,
+        rawBody: String,
+        isPrimary: Bool
+    ) -> some View {
+        let trimmedSender = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedApp = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let originText = !trimmedApp.isEmpty ? trimmedApp : trimmedSender
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Label(channel.displayName, systemImage: channel.systemImage)
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(isPrimary ? DirectionBColor.inkPrimary : DirectionBColor.green)
+
+                if !originText.isEmpty && originText != channel.displayName {
+                    Text("· \(originText)")
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(formattedOccurredAt(receivedAt))
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .directionBSingleLineReadout()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(DirectionBColor.surfaceRecessed)
+
+            DirectionBHairlineRule()
+
+            Text(rawBody.isEmpty ? "Source alert evidence is unavailable." : rawBody)
+                .font(DirectionBFont.monoToken)
+                .foregroundStyle(rawBody.isEmpty ? DirectionBColor.inkMuted : DirectionBColor.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(14)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
     }
 
     private var deleteButton: some View {
@@ -267,6 +313,13 @@ struct VerifiedLedgerReceiptSheet: View {
         var descriptor = FetchDescriptor<InboxAlert>(predicate: #Predicate { $0.id == sourceAlertID })
         descriptor.fetchLimit = 1
         sourceAlert = try? modelContext.fetch(descriptor).first
+
+        let txID = transaction.id
+        let linkedDescriptor = FetchDescriptor<TransactionLinkedAlert>(
+            predicate: #Predicate { $0.transactionID == txID },
+            sortBy: [SortDescriptor(\.receivedAt)]
+        )
+        linkedAlerts = (try? modelContext.fetch(linkedDescriptor)) ?? []
     }
 
     private func deleteTransaction() {

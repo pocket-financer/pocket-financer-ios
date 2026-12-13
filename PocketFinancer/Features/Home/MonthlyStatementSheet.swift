@@ -3,7 +3,19 @@ import SwiftUI
 
 struct MonthlyStatementSheet: View {
     let statement: MonthlyStatementSummary
+    let availableCurrencies: [String]
+    let onSelectCurrency: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
+
+    init(
+        statement: MonthlyStatementSummary,
+        availableCurrencies: [String] = [],
+        onSelectCurrency: ((String) -> Void)? = nil
+    ) {
+        self.statement = statement
+        self.availableCurrencies = availableCurrencies
+        self.onSelectCurrency = onSelectCurrency
+    }
 
     private var maxMerchantAmount: Decimal {
         statement.topOutflowMerchants.first?.amountMinorUnits ?? 1
@@ -46,10 +58,38 @@ struct MonthlyStatementSheet: View {
                 .foregroundStyle(DirectionBColor.inkPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(statement.currencyCode)
-                .font(DirectionBFont.monoEyebrow)
-                .foregroundStyle(DirectionBColor.inkMuted)
+            if availableCurrencies.count > 1, let onSelectCurrency {
+                Menu {
+                    ForEach(availableCurrencies, id: \.self) { code in
+                        Button {
+                            onSelectCurrency(code)
+                        } label: {
+                            if code == statement.currencyCode {
+                                Label(code, systemImage: "checkmark")
+                            } else {
+                                Text(code)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(statement.currencyCode)
+                        Text("▾")
+                    }
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+                }
                 .directionBSingleLineReadout()
+                .accessibilityIdentifier("monthly-statement-currency")
+            } else {
+                Text(statement.currencyCode)
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .directionBSingleLineReadout()
+            }
         }
     }
 
@@ -100,7 +140,7 @@ struct MonthlyStatementSheet: View {
 
     private var topMerchantsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("TOP OUTFLOW MERCHANTS")
+            Text("TOP OUTFLOW COUNTERPARTIES")
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
 

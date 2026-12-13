@@ -1,71 +1,79 @@
 # Shortcuts Automation Setup (iOS 26+)
 
-Pocket Financer cannot create, read, or modify personal Shortcuts automations. This one-time setup belongs to the iPhone owner. The steps below describe the modern inline Shortcuts automation editor (including iOS 27 beta refinements) and avoid the separate Siri-powered **Describe a change** prompt.
+Pocket Financer cannot create, read, or modify personal Shortcuts automations. This one-time setup belongs to the iPhone owner. Pocket Financer supports **three independent intake channels** that merge automatically with zero double-counting:
+
+1. **Apple Pay (`Transaction` trigger → `Import Wallet Transaction`)** — zero-AI instant background logging
+2. **iOS 26 App Notifications (`Notification` trigger → `Import Transaction Alert`)** — global banking, wallet, UPI, and mail notifications
+3. **Optional Bank SMS (`Message` trigger → `Import Transaction Alert`)** — optional for banks that still send SMS alerts
 
 ## Before starting
 
-1. Install the latest Pocket Financer build and open it once so iOS indexes `Import Transaction Alert`.
+1. Install the latest Pocket Financer build and open it once so iOS indexes `Import Wallet Transaction` and `Import Transaction Alert`.
 2. Complete onboarding and confirm your primary currency.
-3. Use only a freshly written synthetic test alert. Never put a real bank SMS in a screenshot, issue, or repository.
+3. Never put a real bank SMS or account identifier in a screenshot, issue, or repository.
 
-## Step 1: First proof (`debited`)
+---
 
-1. Open **Shortcuts** and tap **Automation** in the bottom tab bar (do not start from the **Shortcuts** tab's `+` button).
-2. Tap **New Automation** (or **+** in the top-right if you already have automations).
-3. Under **Communication**, choose the **Message** trigger (do not pick the **Find Messages** action).
-4. Leave **Sender** empty and set **Message Contains → `debited`**.
-5. Select **Run Immediately** (on older presentations, disable **Ask Before Running**), then tap **Next** or **Done**.
-6. Choose **New Blank Automation** when offered, then tap **Add Action** (or use the inline **Search Actions** bar).
-7. Navigate to **Apps → Pocket Financer → Import Transaction Alert** (searching `Import Transaction Alert` is equivalent).
-8. Tap the action's **Message Body** slot, choose **Select Variable**, and select **Shortcut Input** from the Message trigger.
-9. Tap the inserted **Shortcut Input** token and select its **Content** property. Do not insert `Shortcut Input` a second time.
-10. Leave **Sender**, **Received At**, and **Source Application** empty. The Message trigger does not expose a reliable received timestamp; Pocket Financer uses the local automation execution time.
-11. Confirm the action reads **Import transaction alert from Content**, then tap **Done**.
+## Option 1: Apple Pay (`Transaction` trigger — Recommended)
 
-The completed automation should read:
+Apple Shortcuts provides a dedicated **Transaction** trigger whenever you tap Apple Pay:
 
-```text
-When I receive a Message where Message Contains debited
-  → Import transaction alert from Content
-```
+1. Open **Shortcuts** → **Automation** tab → **New Automation** (`+`).
+2. Choose **Transaction** (Wallet).
+3. Select the cards or passes you want to track (or **All Cards**).
+4. Choose **Run Immediately**, then tap **Next** → **New Blank Automation**.
+5. Tap **Add Action** → **Apps → Pocket Financer → Import Wallet Transaction**.
+6. Map the parameters from **Shortcut Input**:
+   - **Amount** → `Amount`
+   - **Counterparty / Merchant** → `Merchant`
+   - **Card or Pass** → `Card or Pass`
+   - **Currency** (optional) → leave empty unless your pass omits the symbol
+7. Tap **Done**.
 
-## Step 2: Test safely with synthetic data
+`Import Wallet Transaction` parses amounts deterministically in the background without waiting for Apple Foundation Models, safely ignores Apple Wallet's `"0"`/empty quirk payloads, auto-creates/matches the Wallet pass account, and merges seamlessly if a companion bank notification or SMS arrives later.
 
-Send a synthetic SMS to your iPhone from another phone containing a currency amount, a masked account or card reference, and a completed transaction verb:
+---
 
-```text
-Demo Bank: Rs.500.00 debited from a/c XXXXXX0000 on 05-08-2026 at Demo Store.
-```
+## Option 2: iOS 26 App Notifications (`Notification` trigger)
 
-Verify that:
+Use this for Google Pay, PhonePe, Paytm, Monzo, Revolut, Wise, Chase, Amex, bank apps, and email alerts:
 
-1. Shortcuts runs automatically without asking for confirmation.
-2. The action reports that the alert was saved locally without waiting for Apple Foundation Models.
-3. Opening Pocket Financer shows one inbox item:
-   - First time for an unlinked account suffix/VPA: opens **Review**; confirming creates both the `Transaction` and the confirmed `Account` + `SmsAccountAlias`.
-   - Subsequent valid transactions for the same linked account outside the 5-minute duplicate window save automatically to **Transactions** (matching transactions within 5 minutes open **Review** as `duplicate_possible`).
-   - OTP or non-transaction alerts settle as body-free tombstones (`tombstoned_excluded` or `tombstoned_none`).
+1. Open **Shortcuts** → **Automation** → **New Automation** (`+`).
+2. Choose **Notification** (iOS 26+).
+3. Select the financial or mail apps you want to monitor.
+   - **Important:** Never select **Pocket Financer** itself (Pocket Financer also rejects self-notifications automatically as a loop guard).
+4. Choose **Run Immediately**, then tap **Next** → **New Blank Automation**.
+5. Add **Apps → Pocket Financer → Import Transaction Alert**.
+6. Map the Shortcut variables:
+   - **Message Body** → `Notification Body`
+   - **Notification Title** → `Title`
+   - **Source Application** → `App Name`
+   - Leave **Sender** and **Received At** empty.
+7. Tap **Done**.
 
-## Step 3: Sender-independent coverage (`Rs`, `INR`, `₹`)
+Pocket Financer canonically formats notifications as `[<Source Application>]\n<Title>\n<Body>` so every word—including the app header—is selectable in the 4-Field Tap-Word Grounded Editor. Digit-less notifications (like Monzo or Google Pay) auto-save with the source app in the `Account` slot and automatically upgrade to the exact bank/card account if a companion bank alert pairs with them.
 
-`debited` proves the flow but misses credits, refunds, card spends, and payouts. Once the proof succeeds:
+---
 
-1. Create three identical copies of the working automation with **Message Contains** set to `Rs`, `INR`, and `₹` (one token per automation).
-2. Keep **Sender** empty in every copy.
-3. Remove or disable the initial `debited` automation to avoid intentional double triggers.
+## Option 3: Optional Bank SMS (`Message` trigger)
 
-Do not combine all three terms into one Message trigger: Apple joins multiple criteria with **AND**, not **OR**. If one alert matches two separate automations (for example `Rs` and `INR`), Pocket Financer's 15-second sender-independent deduplication window absorbs the overlap safely.
+If your banks send push notifications or you use Apple Pay exclusively, you can skip this step completely.
 
-## Troubleshooting
+1. Open **Shortcuts** → **Automation** → **New Automation** (`+`).
+2. Under **Communication**, choose **Message** (do not pick **Find Messages**).
+3. Leave **Sender** empty and set **Message Contains** to a currency or verb token (create separate automations for `Rs`, `INR`, `₹`, or `$`, `EUR`, `debited` — Apple joins multiple criteria inside one trigger with **AND**).
+4. Choose **Run Immediately**, then **New Blank Automation**.
+5. Add **Apps → Pocket Financer → Import Transaction Alert**.
+6. Set **Message Body** to **Shortcut Input → Content** once. Leave **Sender**, **Notification Title**, **Received At**, and **Source Application** empty.
+7. Tap **Done**.
 
-- **Siri chat opens:** Dismiss it with **×**, return to **Automation**, pick the **Message** trigger, and use only the inline **Search Actions** field inside the blank automation editor.
-- **Pocket Financer is missing from Apps:** Launch the newest Pocket Financer build once, force-close and reopen Shortcuts, and search `Import Transaction Alert`.
-- **Message Body parameter is missing:** Reinstall the current build, launch Pocket Financer once to refresh App Intent metadata, and reopen Shortcuts.
-- **Action says the alert was saved locally:** Expected behavior. Background App Intent execution only commits durable local evidence; open Pocket Financer to drain the queue with Apple Foundation Models.
+---
 
-## Physical-device validation caveat
+## Troubleshooting & Privacy
 
-Apple documents the Message trigger and automatic execution, but its public documentation does not contractually enumerate every property on the Message payload supplied to third-party App Intents. `Content`, `Sender`, and `Recipients` are currently exposed; validate payload delivery, background execution, and locked-device behavior on a physical iPhone using [device-validation.md](device-validation.md).
+- **Locked device before first unlock (BFU):** Right after an iPhone reboot before the first passcode unlock, protected SwiftData storage is locked by iOS (`NSFileProtectionCompleteUntilFirstUserAuthentication`). Both intents fail closed with `localStoreUnavailable` rather than creating empty database files.
+- **Lock-screen privacy:** Local progress notifications and Dynamic Island / Lock Screen Live Activities display only counts and sync stages—never amounts, counterparty names, or account digits.
+- **Accounts Rename & Merge:** Visit **Settings → Accounts → Manage Accounts** to rename auto-created accounts or merge an Apple Pay pass (e.g., `Chase Sapphire`) with a bank card (`Chase ··1234`).
 
 ## References
 

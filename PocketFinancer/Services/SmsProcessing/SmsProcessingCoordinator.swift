@@ -8,22 +8,28 @@ actor SmsProcessingCoordinator {
     ]
 
     private let store: SmsProcessingStore
-    private let extractor: any FoundationSmsExtracting
+    private let extractor: any AlertExtracting
     private let analyzer = StructuralSmsAnalyzer()
     private let accountResolver: @MainActor @Sendable (String?) throws -> SmsAccountResolution
+    private let contextualAccountResolver:
+        (@MainActor @Sendable (String?, SmsProcessingStore.SourceEvidence) throws -> SmsAccountResolution)?
     private let rateLimitBackoffSchedule: [Duration]
     private let sleep: @Sendable (Duration) async throws -> Void
 
     init(
         store: SmsProcessingStore,
-        extractor: any FoundationSmsExtracting,
+        extractor: any AlertExtracting,
         accountResolver: @escaping @MainActor @Sendable (String?) throws -> SmsAccountResolution,
+        contextualAccountResolver: (
+            @MainActor @Sendable (String?, SmsProcessingStore.SourceEvidence) throws -> SmsAccountResolution
+        )? = nil,
         rateLimitBackoffSchedule: [Duration] = SmsProcessingCoordinator.defaultRateLimitBackoffSchedule,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.store = store
         self.extractor = extractor
         self.accountResolver = accountResolver
+        self.contextualAccountResolver = contextualAccountResolver
         self.rateLimitBackoffSchedule = rateLimitBackoffSchedule
         self.sleep = sleep
     }
@@ -141,9 +147,16 @@ actor SmsProcessingCoordinator {
                 activeClaim = nil
                 return outcome
             }
+            let appCatalogEntry =
+                (try? SmsContractAssets.appCatalog().matchingEntry(
+                    sourceApplication: evidence.sourceApplication
+                ))
             let request = try SmsProcessingJSON.request(
                 source: evidence.body,
                 sender: evidence.sender,
+                sourceChannel: evidence.sourceChannel,
+                sourceAppID: appCatalogEntry?.appID ?? evidence.sourceApplication,
+                sourceAppDisplayName: appCatalogEntry?.displayName ?? evidence.sourceApplication,
                 analysis: analysis,
                 configuration: operation.configuration
             )
@@ -327,7 +340,7 @@ actor SmsProcessingCoordinator {
                     extraction: extraction,
                     operation: operation,
                     analysis: analysis,
-                    source: evidence.body,
+                    sourceEvidence: evidence,
                     observer: observer
                 )
                 activeClaim = nil
@@ -538,13 +551,19 @@ actor SmsProcessingCoordinator {
         extraction: SmsExtractorResult,
         operation: SmsOperationSnapshot,
         analysis: SmsAnalysis,
-        source: String,
+        sourceEvidence: SmsProcessingStore.SourceEvidence,
         observer: any SmsProcessingObserver
     ) async throws -> SmsProcessingOutcome {
+        let source = sourceEvidence.body
         guard let transaction = extraction.transaction else {
             throw SmsProcessingStoreError.configurationMismatch
         }
-        let resolution = try await accountResolver(transaction.accountReference)
+        let resolution: SmsAccountResolution =
+            if let contextualAccountResolver {
+                try await contextualAccountResolver(transaction.accountReference, sourceEvidence)
+            } else {
+                try await accountResolver(transaction.accountReference)
+            }
         let accountReasons = SmsProcessingJSON.accountReasons(resolution)
         try await trace(&claim, "account_resolution", "completed", accountReasons, observer)
         let accountID: UUID? =
@@ -561,7 +580,7 @@ actor SmsProcessingCoordinator {
         let occurredAt = Date(
             timeIntervalSince1970: TimeInterval(operation.configuration.receivedTimestamp.epochMs) / 1_000
         )
-        let duplicateStatus = try await store.duplicateStatus(
+        let assessment = try await store.crossSourceAssessment(
             operationID: operation.operationID,
             sourceID: operation.sourceID,
             stableEventID: operation.stableEventID,
@@ -569,19 +588,34 @@ actor SmsProcessingCoordinator {
             direction: transaction.direction.rawValue,
             minorUnits: transaction.minorUnits,
             currency: transaction.currency,
-            occurredAt: occurredAt,
-            windowSeconds: SmsContractAssets.duplicateWindowSeconds
+            counterparty: transaction.counterparty,
+            occurredAt: occurredAt
         )
+        let duplicateStatus = assessment.duplicateStatus
         var reasons = accountReasons
         switch duplicateStatus {
         case "already_persisted": reasons.append("duplicate_already_persisted")
         case "clear": break
-        default: reasons.append("duplicate_possible")
+        default:
+            reasons.append("duplicate_possible")
+            if assessment.isDelayed {
+                reasons.append("possible_delayed_duplicate")
+            }
+            if let signal = assessment.signal {
+                reasons.append(signal.rawValue)
+            }
         }
         let rolloutMode = operation.configuration.persistencePolicy.rolloutMode
+        let fallbackAliasKey: String? =
+            if transaction.accountReference == nil, let accountID {
+                try? await store.resolvedAccountAliasKey(for: accountID)
+            } else {
+                nil
+            }
         let account = SmsProcessingJSON.account(
             resolution,
-            reference: transaction.accountReference
+            reference: transaction.accountReference,
+            fallbackAliasKey: fallbackAliasKey
         )
         let duplicate = SmsProcessingJSON.duplicate(
             status: duplicateStatus,
@@ -641,8 +675,11 @@ actor SmsProcessingCoordinator {
         )
         try await trace(&claim, "persistence_gate", "completed", reasons, observer)
         if isEligible, let accountID {
-            try await trace(&claim, "settlement", "completed", ["persistence_all_gates_passed"], observer)
-            let transactionID = try await store.persistAutomaticTransaction(
+            let settlementReasons =
+                assessment.signal.map { ["persistence_all_gates_passed", "cross_source_merged", $0.rawValue] }
+                ?? ["persistence_all_gates_passed"]
+            try await trace(&claim, "settlement", "completed", settlementReasons, observer)
+            let (transactionID, _) = try await store.persistOrMergeAutomaticTransaction(
                 claim,
                 extraction: transaction,
                 accountID: accountID,

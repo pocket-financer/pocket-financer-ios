@@ -41,7 +41,7 @@ final class FoundationSmsExtractorTests: XCTestCase {
     func testInstructionsLoadVerifiedAppleFoundationModelsPrompt() throws {
         let instructions = try FoundationSmsExtractor.instructions()
 
-        XCTAssertTrue(instructions.contains("pocketfinancer.apple-fm-extractor-prompt/1"))
+        XCTAssertTrue(instructions.contains("pocketfinancer.apple-fm-extractor-prompt/2"))
         XCTAssertTrue(instructions.contains(#""posted""#))
     }
 
@@ -99,7 +99,7 @@ final class FoundationSmsExtractorTests: XCTestCase {
         var projectionAttempted = false
         let incomplete = try SmsFlatExtractionProjector.makeSelectorResponse(
             isComplete: false,
-            requestJSON: #"{"contract":"pocketfinancer.sms-extractor-input/1"}"#
+            requestJSON: #"{"contract":"pocketfinancer.alert-extractor-input/2"}"#
         ) {
             projectionAttempted = true
             return FlatSmsExtraction(decision: "invalid_truncated_decision", amountValue: "500")
@@ -111,7 +111,7 @@ final class FoundationSmsExtractorTests: XCTestCase {
 
         let complete = try SmsFlatExtractionProjector.makeSelectorResponse(
             isComplete: true,
-            requestJSON: #"{"contract":"pocketfinancer.sms-extractor-input/1"}"#
+            requestJSON: #"{"contract":"pocketfinancer.alert-extractor-input/2"}"#
         ) {
             FlatSmsExtraction(decision: "none")
         }

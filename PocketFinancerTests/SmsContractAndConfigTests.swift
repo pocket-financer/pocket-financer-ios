@@ -9,18 +9,22 @@ final class SmsContractAndConfigTests: XCTestCase {
     func testContractAssetsVerifyManifestPromptsSchemasProfilesAndRejectInvalidPaths() throws {
         let bundle = try SmsContractAssets.verify()
 
-        XCTAssertEqual(bundle.releaseID, "pocketfinancer.sms-pipeline/1")
+        XCTAssertEqual(bundle.releaseID, "pocketfinancer.alert-pipeline/2")
         XCTAssertEqual(bundle.duplicateWindowMilliseconds, 300_000)
-        XCTAssertEqual(bundle.artifactsByPath.count, 19)
-        XCTAssertEqual(SmsContractAssets.requiredIOSAssetPaths.count, 17)
+        XCTAssertEqual(bundle.artifactsByPath.count, 20)
+        XCTAssertEqual(SmsContractAssets.requiredIOSAssetPaths.count, 18)
 
         for path in SmsContractAssets.requiredIOSAssetPaths {
             XCTAssertEqual(try bundle.sha256(forRelativePath: path).count, 64, path)
         }
 
         let prompt = try SmsContractAssets.extractorPrompt()
-        XCTAssertTrue(prompt.contains("pocketfinancer.apple-fm-extractor-prompt/1"))
+        XCTAssertTrue(prompt.contains("pocketfinancer.apple-fm-extractor-prompt/2"))
         XCTAssertTrue(prompt.contains(#""posted""#))
+
+        let appCatalog = try SmsContractAssets.appCatalog()
+        XCTAssertEqual(appCatalog.contract, "pocketfinancer.app-catalog/1")
+        XCTAssertEqual(appCatalog.apps.count, 69)
 
         let flatSchema = try SmsContractAssets.appleFlatSchema()
         let required = try XCTUnwrap(flatSchema["required"] as? [String])
@@ -110,7 +114,7 @@ final class SmsContractAndConfigTests: XCTestCase {
         )
 
         XCTAssertTrue(SmsProcessingJSON.configurationMatches(snapshot))
-        XCTAssertEqual(snapshot.configuration.contract, "pocketfinancer.sms-pipeline/1")
+        XCTAssertEqual(snapshot.configuration.contract, "pocketfinancer.alert-pipeline/2")
         XCTAssertEqual(snapshot.configuration.trigger, "background_recovery")
         XCTAssertEqual(snapshot.configuration.extractor.modelIdentityKind, "system_managed_runtime")
         XCTAssertNil(snapshot.configuration.extractor.modelFileSHA256)
@@ -267,9 +271,10 @@ final class SmsContractAndConfigTests: XCTestCase {
         let requestObject = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]
         )
-        XCTAssertEqual(requestObject["contract"] as? String, "pocketfinancer.sms-extractor-input/1")
-        XCTAssertEqual(requestObject["output_contract"] as? String, "pocketfinancer.sms-extractor/1")
+        XCTAssertEqual(requestObject["contract"] as? String, "pocketfinancer.alert-extractor-input/2")
+        XCTAssertEqual(requestObject["output_contract"] as? String, "pocketfinancer.alert-extractor/2")
         XCTAssertEqual(requestObject["sender_family"] as? String, "hdfc#")
+        XCTAssertEqual(requestObject["source_channel"] as? String, "sms")
 
         let emptySenderRequest = try SmsProcessingJSON.request(
             source: alert.rawBody,

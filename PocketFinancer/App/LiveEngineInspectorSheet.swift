@@ -85,7 +85,7 @@ struct LiveEngineInspectorSheet: View {
     }
 
     private func sourceAlertCard(_ active: LiveEngineActiveAlert) -> some View {
-        let senderHeader = active.trimmedSender.isEmpty ? "SOURCE" : "SOURCE · \(active.trimmedSender)"
+        let senderHeader = active.provenanceLabel.uppercased()
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(senderHeader)

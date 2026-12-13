@@ -5,6 +5,9 @@ nonisolated enum SmsProcessingJSON {
     static func request(
         source: String,
         sender: String,
+        sourceChannel: AlertSourceChannel = .sms,
+        sourceAppID: String? = nil,
+        sourceAppDisplayName: String? = nil,
         analysis: SmsAnalysis,
         configuration: SmsOperationConfiguration
     ) throws -> String {
@@ -37,11 +40,23 @@ nonisolated enum SmsProcessingJSON {
                 "analyzer_version": analysis.contract,
             ]
         }
+        let extractorInputChannel: String =
+            switch sourceChannel {
+            case .sms, .manual: "sms"
+            case .appNotification, .walletTap: "app_notification"
+            case .emailNotification: "email_notification"
+            }
+        let nonEmptyAppID = sourceAppID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyAppName = sourceAppDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         return try canonical([
-            "contract": "pocketfinancer.sms-extractor-input/1",
-            "output_contract": "pocketfinancer.sms-extractor/1",
+            "contract": "pocketfinancer.alert-extractor-input/2",
+            "output_contract": "pocketfinancer.alert-extractor/2",
             "message": source,
             "sender_family": senderFamily(sender),
+            "source_channel": extractorInputChannel,
+            "source_app_id": (nonEmptyAppID?.isEmpty == false ? nonEmptyAppID : nil) as Any? ?? NSNull(),
+            "source_app_display_name": (nonEmptyAppName?.isEmpty == false ? nonEmptyAppName : nil) as Any?
+                ?? NSNull(),
             "primary_currency": configuration.currencyContext.primaryCurrency,
             "enabled_profile_ids": configuration.currencyContext.enabledProfileIDs,
             "advisory_evidence": candidates + cues,
@@ -74,12 +89,14 @@ nonisolated enum SmsProcessingJSON {
                         "currency": transaction.currency,
                     ],
                     "direction": transaction.direction.rawValue,
-                    "account_reference": transaction.accountReference,
+                    "account_reference": (transaction.accountReference as Any?) ?? NSNull(),
                     "counterparty": (transaction.counterparty as Any?) ?? NSNull(),
                     "evidence": [
                         "amount": scalarSpan(transaction.amountSpan),
                         "direction": scalarSpan(transaction.directionSpan),
-                        "account": scalarSpan(transaction.accountSpan),
+                        "account": transaction.accountSpan.map {
+                            scalarSpan($0) as Any
+                        } ?? NSNull(),
                         "counterparty": transaction.counterpartySpan.map {
                             scalarSpan($0) as Any
                         } ?? NSNull(),
@@ -112,12 +129,16 @@ nonisolated enum SmsProcessingJSON {
 
     static func account(
         _ resolution: SmsAccountResolution,
-        reference: String
+        reference: String?,
+        fallbackAliasKey: String? = nil
     ) -> [String: Any] {
-        let aliasKey =
-            reference.isEmpty
-            ? nil
-            : (reference.contains("@") ? "vpa:\(reference)" : "suffix:\(reference)")
+        let aliasKey: String? =
+            if let reference, !reference.isEmpty {
+                SmsExtractorNormalizer.normalizedAliasKey(for: reference)
+                    ?? (reference.contains("@") ? "vpa:\(reference)" : "suffix:\(reference)")
+            } else {
+                fallbackAliasKey
+            }
         switch resolution {
         case .missing:
             return accountBase("missing", 0, nil, nil, nil)
@@ -126,12 +147,13 @@ nonisolated enum SmsProcessingJSON {
         case .ambiguous(let ids):
             return accountBase("ambiguous", ids.count, nil, aliasKey, nil)
         case .unique(let id):
+            let resolvedAliasKey = aliasKey ?? "account:\(id.uuidString.lowercased())"
             return accountBase(
                 "uniquely_resolved",
                 1,
                 id.uuidString.lowercased(),
-                aliasKey,
-                aliasKey.map { CanonicalJSON.sha256($0) }
+                resolvedAliasKey,
+                CanonicalJSON.sha256(resolvedAliasKey)
             )
         }
     }
@@ -312,7 +334,7 @@ nonisolated enum SmsProcessingJSON {
             "account_id": (accountID as Any?) ?? NSNull(),
             "normalized_reference": (reference as Any?) ?? NSNull(),
             "matched_alias_hash": (aliasHash as Any?) ?? NSNull(),
-            "provenance": "pocketfinancer.account-resolution-profile/1",
+            "provenance": "pocketfinancer.account-resolution-profile/2",
         ]
     }
 

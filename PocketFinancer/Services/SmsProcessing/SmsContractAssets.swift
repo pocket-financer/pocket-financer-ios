@@ -27,9 +27,55 @@ nonisolated enum SmsContractAssetError: Error, Equatable, Sendable {
     case configurationIntegrityFailure
 }
 
-/// Verifies and loads canonical SMS pipeline contracts, prompts, schemas, and profiles.
+nonisolated struct SmsAppCatalogEntry: Codable, Equatable, Sendable {
+    let appID: String
+    let displayName: String
+    let category: String
+    let defaultAccountKind: String
+    let regions: [String]
+    let iosBundleIDs: [String]
+    let iosAppNames: [String]
+    let autoEnable: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case appID = "app_id"
+        case displayName = "display_name"
+        case category
+        case defaultAccountKind = "default_account_kind"
+        case regions
+        case iosBundleIDs = "ios_bundle_ids"
+        case iosAppNames = "ios_app_names"
+        case autoEnable = "auto_enable"
+    }
+}
+
+nonisolated struct SmsAppCatalog: Codable, Equatable, Sendable {
+    let contract: String
+    let revision: Int
+    let categories: [String]
+    let apps: [SmsAppCatalogEntry]
+
+    func matchingEntry(sourceApplication: String?) -> SmsAppCatalogEntry? {
+        guard let sourceApplication else { return nil }
+        let trimmed = sourceApplication.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        let compact = lowered.replacingOccurrences(of: " ", with: "")
+        return apps.first { entry in
+            entry.iosBundleIDs.contains { $0.lowercased() == lowered }
+                || entry.iosAppNames.contains {
+                    let nameLower = $0.lowercased()
+                    return nameLower == lowered || nameLower.replacingOccurrences(of: " ", with: "") == compact
+                }
+                || entry.displayName.lowercased() == lowered
+                || entry.appID.lowercased() == lowered
+        }
+    }
+}
+
+/// Verifies and loads canonical alert-pipeline contracts, prompts, schemas, and profiles.
 nonisolated enum SmsContractAssets {
-    static let releaseID = "pocketfinancer.sms-pipeline/1"
+    static let releaseID = "pocketfinancer.alert-pipeline/2"
     static let duplicateWindowMilliseconds: Int64 = 300_000
     static let duplicateWindowSeconds: TimeInterval = 300
 
@@ -46,6 +92,7 @@ nonisolated enum SmsContractAssets {
         "schemas/user-feedback.schema.json",
         "profiles/currency.json",
         "profiles/account-resolution.json",
+        "profiles/app-catalog.json",
         "profiles/extractor-validation.json",
         "profiles/reason-codes.json",
         "profiles/core-en.json",
@@ -96,6 +143,19 @@ nonisolated enum SmsContractAssets {
         }
     }
 
+    static func appCatalog(in hostBundle: Bundle = .main) throws -> SmsAppCatalog {
+        try cache.appCatalog(for: hostBundle) {
+            _ = try verify(in: hostBundle)
+            let data = try loadData(forRelativePath: "profiles/app-catalog.json", in: hostBundle)
+            guard let decoded = try? JSONDecoder().decode(SmsAppCatalog.self, from: data),
+                decoded.contract == "pocketfinancer.app-catalog/1"
+            else {
+                throw SmsContractAssetError.configurationIntegrityFailure
+            }
+            return decoded
+        }
+    }
+
     static func loadData(forRelativePath relativePath: String, in hostBundle: Bundle = .main) throws -> Data {
         guard isSafeRelativePath(relativePath),
             let url = resourceURL(forRelativePath: relativePath, in: hostBundle),
@@ -138,7 +198,7 @@ nonisolated enum SmsContractAssets {
             manifest.contract == "pocketfinancer.contract-release-manifest/1",
             manifest.releaseID == releaseID,
             manifest.duplicateWindowMilliseconds == duplicateWindowMilliseconds,
-            manifest.routingPolicy.policyContract == "pocketfinancer.persistence-policy/1",
+            manifest.routingPolicy.policyContract == "pocketfinancer.persistence-policy/2",
             manifest.routingPolicy.processingConfigContract == releaseID,
             manifest.routingPolicy.reviewContract == "pocketfinancer.review-case/2",
             manifest.routingPolicy.processingResultContract == "pocketfinancer.processing-result/3",
@@ -233,6 +293,7 @@ nonisolated enum SmsContractAssets {
         private var mainBundle: SmsContractBundle?
         private var mainPrompt: String?
         private var mainCurrencyCodes: Set<String>?
+        private var mainAppCatalog: SmsAppCatalog?
         private var verificationCount = 0
 
         var mainBundleVerificationCount: Int {
@@ -244,6 +305,7 @@ nonisolated enum SmsContractAssets {
                 mainBundle = nil
                 mainPrompt = nil
                 mainCurrencyCodes = nil
+                mainAppCatalog = nil
                 verificationCount = 0
             }
         }
@@ -303,6 +365,26 @@ nonisolated enum SmsContractAssets {
                 }
                 mainCurrencyCodes = codes
                 return codes
+            }
+        }
+
+        func appCatalog(
+            for hostBundle: Bundle,
+            compute: () throws -> SmsAppCatalog
+        ) throws -> SmsAppCatalog {
+            guard hostBundle === Bundle.main else {
+                return try compute()
+            }
+            if let cached = lock.withLock({ mainAppCatalog }) {
+                return cached
+            }
+            let catalog = try compute()
+            return lock.withLock {
+                if let cached = mainAppCatalog {
+                    return cached
+                }
+                mainAppCatalog = catalog
+                return catalog
             }
         }
     }

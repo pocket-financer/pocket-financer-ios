@@ -330,7 +330,7 @@ enum AlertProcessingDiagnostics {
                     "The deterministic prefilter excluded this alert as non-transactional "
                     + "and erased sensitive text."
             )
-        case "tombstoned_rejected":
+        case "tombstoned_rejected", "tombstoned_deleted":
             .init(
                 title: "Dismissed in Review",
                 detail:
@@ -344,7 +344,8 @@ enum AlertProcessingDiagnostics {
             )
         case "prefilter_empty", "prefilter_no_digits", "prefilter_gaming_promo",
             "prefilter_collect_or_mandate_request", "prefilter_otp_verification",
-            "prefilter_telecom_notice", "prefilter_brokerage_eod_report", "prefilter_no_financial_cue":
+            "prefilter_telecom_notice", "prefilter_brokerage_eod_report", "prefilter_no_financial_cue",
+            "prefilter_os_sensitive_redacted", "prefilter_notification_group_summary":
             .init(
                 title: "Excluded by local prefilter",
                 detail:
@@ -370,6 +371,13 @@ enum AlertProcessingDiagnostics {
                 detail:
                     "A similar transaction for the same account, direction, and amount was already saved "
                     + "within 5 minutes. Confirm or dismiss it in Review."
+            )
+        case "possible_delayed_duplicate", "signal_4b_ambiguous_delayed":
+            .init(
+                title: "Possible delayed cross-source match",
+                detail:
+                    "A matching amount arrived from another channel later. Merge it into the earlier "
+                    + "transaction or save it separately in Review."
             )
         case "duplicate_already_persisted":
             .init(

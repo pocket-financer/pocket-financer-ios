@@ -295,7 +295,7 @@ struct AlertProcessingDetailView: View {
                             TraceValue("amountMinorUnits", "\(transaction.amountMinorUnits)")
                             TraceValue("currencyCode", transaction.currencyCode)
                             TraceValue("direction", transaction.directionRawValue)
-                            TraceValue("merchant", transaction.merchant)
+                            TraceValue("counterparty", transaction.merchant)
                             TraceValue("occurredAt", databaseDate(transaction.occurredAt))
                             TraceValue("accountID", uuid(transaction.accountID))
                             TraceValue("accountLabel", transaction.accountLabel ?? "nil")
@@ -343,9 +343,11 @@ struct AlertProcessingDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionEyebrow("SOURCE EVIDENCE")
 
-            DisclosureGroup("Exact source SMS and metadata") {
+            DisclosureGroup("Exact source alert and metadata") {
                 VStack(alignment: .leading, spacing: 10) {
+                    auditRow("Channel", alert.sourceChannel.displayName)
                     if alert.rawBody.isEmpty {
+                        DirectionBHairlineRule()
                         Label(
                             "Body erased into privacy-safe tombstone",
                             systemImage: "eraser.fill"
@@ -353,6 +355,7 @@ struct AlertProcessingDetailView: View {
                         .font(DirectionBFont.body)
                         .foregroundStyle(DirectionBColor.inkMuted)
                     } else {
+                        DirectionBHairlineRule()
                         auditRow("Source app", alert.sourceApplication ?? "Not supplied")
                         DirectionBHairlineRule()
                         auditRow(
@@ -362,7 +365,7 @@ struct AlertProcessingDetailView: View {
                         )
                         DirectionBHairlineRule()
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Exact SMS body")
+                            Text("Exact alert body")
                                 .font(DirectionBFont.monoEyebrow)
                                 .foregroundStyle(DirectionBColor.inkMuted)
                             Text(alert.rawBody)

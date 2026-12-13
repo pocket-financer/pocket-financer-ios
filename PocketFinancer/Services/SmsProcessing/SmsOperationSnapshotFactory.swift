@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+
 #if canImport(FoundationModels)
     import FoundationModels
 #endif
@@ -176,7 +177,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
     }
 
     struct Analyzer: Codable, Equatable, Sendable {
-        let behaviorVersion = "pocketfinancer.structural-sms-analyzer/2"
+        let behaviorVersion = "pocketfinancer.structural-alert-analyzer/3"
         let unicodeBehaviorVersion = "14.0.0-per-code-point-nfkc-casefold"
         let currencyAssetSHA256: String
         let profileAssets: [Asset]
@@ -227,9 +228,9 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
         let grammarEnabled = false
         let strictSpanCoordinates: Bool
         let validationProfileSHA256: String
-        let promptVersion = "pocketfinancer.extractor-prompt/1"
+        let promptVersion = "pocketfinancer.extractor-prompt/2"
         let validationProfile = "pocketfinancer.extractor-validation-profile/1"
-        let grammarVersion = "pocketfinancer.extractor-grammar/1"
+        let grammarVersion = "pocketfinancer.extractor-grammar/2"
         let generationMode = "DIRECT_NON_THINKING"
         let decoding = "greedy"
         let answerTokenLimit = 512
@@ -298,7 +299,7 @@ nonisolated struct SmsOperationConfiguration: Codable, Equatable, Sendable {
     }
 
     struct PersistencePolicy: Codable, Equatable, Sendable {
-        let version = "pocketfinancer.persistence-policy/1"
+        let version = "pocketfinancer.persistence-policy/2"
         let rolloutMode = "automatic"
 
         enum CodingKeys: String, CodingKey {

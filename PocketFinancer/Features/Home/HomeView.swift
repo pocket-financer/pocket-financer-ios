@@ -347,10 +347,16 @@ struct HomeView: View {
                 selectedPrimaryCurrency = newValue
             }
             .sheet(isPresented: $showingManualImport) {
-                ManualAlertImportView()
+                ManualAlertImportView(initialMode: .quickEntry)
             }
             .sheet(item: $selectedStatementMonth) { monthKey in
-                MonthlyStatementSheet(statement: model.monthlyStatement(for: monthKey))
+                MonthlyStatementSheet(
+                    statement: model.monthlyStatement(for: monthKey),
+                    availableCurrencies: model.availableCurrencies,
+                    onSelectCurrency: { code in
+                        selectedCurrencyCode = code
+                    }
+                )
             }
             .sheet(item: $selectedReceiptTransaction) { transaction in
                 VerifiedLedgerReceiptSheet(transaction: transaction)

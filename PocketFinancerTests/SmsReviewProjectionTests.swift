@@ -13,7 +13,7 @@ final class SmsReviewProjectionTests: XCTestCase {
         )
         XCTAssertEqual(unresolved.amountMinorUnits, 125_000)
         XCTAssertEqual(unresolved.amountSpan.text, "INR 1,250.00")
-        XCTAssertEqual(unresolved.accountSpan.text, "XX1234")
+        XCTAssertEqual(unresolved.accountSpan?.text, "XX1234")
         XCTAssertEqual(unresolved.counterpartySpan?.text, "Café")
         XCTAssertEqual(unresolved.duplicateIdempotencyKey, "source-id")
         XCTAssertEqual(unresolved.duplicateSourceEventKey, "event-id")

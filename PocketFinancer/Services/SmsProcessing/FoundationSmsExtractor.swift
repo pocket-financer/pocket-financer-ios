@@ -1,9 +1,10 @@
 import Foundation
+
 #if canImport(FoundationModels)
     import FoundationModels
 #endif
 
-/// Guided flat extraction payload and deterministic canonical `sms-extractor/1` projection.
+/// Guided flat extraction payload and deterministic canonical `alert-extractor/2` projection.
 nonisolated struct FlatSmsExtraction: Codable, Equatable, Sendable {
     let decision: String
     let amountValue: String
@@ -65,9 +66,11 @@ nonisolated struct FlatSmsExtraction: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated protocol FoundationSmsExtracting: Sendable {
+nonisolated protocol AlertExtracting: Sendable {
     func extract(requestJSON: String) async throws -> DirectSelectorResponse
 }
+
+nonisolated protocol FoundationSmsExtracting: AlertExtracting {}
 
 nonisolated enum SmsFlatExtractionProjector {
     static let runtimeProfileJSON =
@@ -123,6 +126,22 @@ nonisolated enum SmsFlatExtractionProjector {
             }
             return try SmsProcessingJSON.canonical(["decision": flat.decision])
         case "posted":
+            let accountEmpty =
+                flat.accountReference.isEmpty
+                && flat.accountText.isEmpty
+                && flat.accountStart == 0
+                && flat.accountEnd == 0
+            let account: Any =
+                accountEmpty
+                ? NSNull()
+                : [
+                    "reference": flat.accountReference,
+                    "evidence": [
+                        "start_scalar": flat.accountStart,
+                        "end_scalar": flat.accountEnd,
+                        "text": flat.accountText,
+                    ] as [String: Any],
+                ]
             let counterpartyEmpty =
                 flat.counterpartyValue.isEmpty
                 && flat.counterpartyText.isEmpty
@@ -158,14 +177,7 @@ nonisolated enum SmsFlatExtractionProjector {
                         "text": flat.directionText,
                     ] as [String: Any],
                 ] as [String: Any],
-                "account": [
-                    "reference": flat.accountReference,
-                    "evidence": [
-                        "start_scalar": flat.accountStart,
-                        "end_scalar": flat.accountEnd,
-                        "text": flat.accountText,
-                    ] as [String: Any],
-                ] as [String: Any],
+                "account": account,
                 "counterparty": counterparty,
             ]
             return try SmsProcessingJSON.canonical(payload)

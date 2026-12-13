@@ -839,7 +839,7 @@ final class SmsExtractorValidatorTests: XCTestCase {
         let tx = try XCTUnwrap(result.transaction)
         XCTAssertEqual(tx.amountSpan.text, "INR\n  1,250.00")
         XCTAssertEqual(tx.directionSpan.text, "was   DEBITED")
-        XCTAssertEqual(tx.accountSpan.text, "A/c   *4321")
+        XCTAssertEqual(tx.accountSpan?.text, "A/c   *4321")
         XCTAssertEqual(tx.counterpartySpan?.text, "Cafe\n  Mart")
         XCTAssertEqual(tx.counterparty, "cafe mart")
         XCTAssertEqual(
@@ -943,9 +943,9 @@ final class SmsExtractorValidatorTests: XCTestCase {
             primaryCurrency: "INR"
         )
         XCTAssertEqual(reconciled.transaction?.accountReference, "4321")
-        XCTAssertEqual(reconciled.transaction?.accountSpan.text, "*4321")
-        XCTAssertEqual(reconciled.transaction?.accountSpan.startScalar, 35)
-        XCTAssertEqual(reconciled.transaction?.accountSpan.endScalar, 40)
+        XCTAssertEqual(reconciled.transaction?.accountSpan?.text, "*4321")
+        XCTAssertEqual(reconciled.transaction?.accountSpan?.startScalar, 35)
+        XCTAssertEqual(reconciled.transaction?.accountSpan?.endScalar, 40)
 
         XCTAssertThrowsError(
             try validator.validate(
@@ -974,7 +974,7 @@ final class SmsExtractorValidatorTests: XCTestCase {
             source: source,
             primaryCurrency: "INR"
         )
-        XCTAssertEqual(reconciledEmpty.transaction?.accountSpan.text, "*4321")
+        XCTAssertEqual(reconciledEmpty.transaction?.accountSpan?.text, "*4321")
 
         // Case 3: evidence.text is not verbatim in source and has no digits, while reference is in source.
         let nonVerbatimBankOnlyRaw = try SmsProcessingJSON.canonical(
@@ -992,7 +992,7 @@ final class SmsExtractorValidatorTests: XCTestCase {
             source: source,
             primaryCurrency: "INR"
         )
-        XCTAssertEqual(reconciledNonVerbatim.transaction?.accountSpan.text, "*4321")
+        XCTAssertEqual(reconciledNonVerbatim.transaction?.accountSpan?.text, "*4321")
 
         // Case 4: evidence.text already has DIFFERENT digits -> NEVER overridden.
         let twoAccountSource = "Sent Rs.250.00 from *8888 to *4321."

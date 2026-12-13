@@ -107,7 +107,7 @@ final class SmsProcessingCoordinatorTests: XCTestCase {
         XCTAssertEqual(transactions.first?.id, transactionIDs.first)
         XCTAssertEqual(transactions.first?.accountID, account.id)
         XCTAssertEqual(transactions.first?.amountMinorUnits, 1_000)
-        XCTAssertEqual(transactions.first?.parserName, "pocketfinancer.sms-pipeline/1")
+        XCTAssertEqual(transactions.first?.parserName, "pocketfinancer.alert-pipeline/2")
         XCTAssertTrue(try verification.fetch(FetchDescriptor<SmsReviewCase>()).isEmpty)
         let decision = try XCTUnwrap(
             verification.fetch(FetchDescriptor<SmsPersistenceDecision>()).first

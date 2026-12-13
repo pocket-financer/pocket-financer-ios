@@ -166,6 +166,15 @@ enum PocketFinancerSchemaV7: VersionedSchema {
     }
 }
 
+/// V8 adds multi-channel alert provenance, canonical account kinds, and
+/// `TransactionLinkedAlert` evidence cards for 4-signal cross-source merges.
+enum PocketFinancerSchemaV8: VersionedSchema {
+    static let versionIdentifier = Schema.Version(8, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        PocketFinancerSchemaV7.models + [TransactionLinkedAlert.self]
+    }
+}
+
 enum PocketFinancerMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
         [
@@ -176,6 +185,7 @@ enum PocketFinancerMigrationPlan: SchemaMigrationPlan {
             PocketFinancerSchemaV5.self,
             PocketFinancerSchemaV6.self,
             PocketFinancerSchemaV7.self,
+            PocketFinancerSchemaV8.self,
         ]
     }
 
@@ -204,6 +214,10 @@ enum PocketFinancerMigrationPlan: SchemaMigrationPlan {
             .lightweight(
                 fromVersion: PocketFinancerSchemaV6.self,
                 toVersion: PocketFinancerSchemaV7.self
+            ),
+            .lightweight(
+                fromVersion: PocketFinancerSchemaV7.self,
+                toVersion: PocketFinancerSchemaV8.self
             ),
         ]
     }

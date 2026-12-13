@@ -16,7 +16,7 @@ nonisolated enum GroundedEditorField: String, CaseIterable, Identifiable, Sendab
     var title: String {
         switch self {
         case .merchant:
-            "Merchant"
+            "Counterparty"
         case .amount:
             "Amount"
         case .direction:
@@ -521,25 +521,8 @@ struct GroundedEditorDraft: Equatable, Sendable {
 
     private static func detectCurrencyCode(in rawTokens: [String]) -> String? {
         for raw in rawTokens {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let upper = trimmed.uppercased().filter(\.isLetter)
-            if PrimaryCurrencySettings.supportedCodes.contains(upper) {
-                return upper
-            }
-            if trimmed.contains("₹") || upper == "RS" || upper == "INR" {
-                return "INR"
-            }
-            if trimmed.contains("€") {
-                return "EUR"
-            }
-            if trimmed.contains("£") {
-                return "GBP"
-            }
-            if trimmed.contains("¥") {
-                return "JPY"
-            }
-            if trimmed.contains("$") {
-                return "USD"
+            if let detected = CurrencyProfileRegistry.detectCurrencyCode(in: raw) {
+                return detected
             }
         }
         return nil
@@ -552,6 +535,8 @@ struct GroundedEditorDraft: Equatable, Sendable {
         let refDigits = reference?.filter { $0.isASCII && $0.isNumber } ?? ""
         let kept = text.split(whereSeparator: \.isWhitespace).compactMap { substring -> String? in
             let word = String(substring)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]()"))
+            guard !word.isEmpty else { return nil }
             let lowered = word.lowercased()
             if fillerWords.contains(lowered) {
                 return nil

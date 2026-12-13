@@ -152,7 +152,7 @@ struct TransactionsView: View {
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Merchant, amount, account…"
+                prompt: "Counterparty, amount, account…"
             )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
