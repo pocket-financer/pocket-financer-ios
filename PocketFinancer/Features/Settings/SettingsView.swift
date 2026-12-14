@@ -37,6 +37,27 @@ struct SettingsView: View {
         retrying || (liveEngine?.isActive ?? false)
     }
 
+    private var shortcutCapabilities: ShortcutPlatformCapabilities {
+        ShortcutPlatformCapabilities.current
+    }
+
+    private var shortcutConnectionSnapshot: ShortcutConnectionSnapshot {
+        ShortcutConnectionSnapshot(alerts: alerts)
+    }
+
+    private var automationSetupSubtitle: String {
+        if shortcutCapabilities.supportsShareableAutomations {
+            let hasOneTap = ShortcutTemplate.ordered(for: shortcutCapabilities).contains {
+                $0.canUseOneTapInstall(on: shortcutCapabilities)
+            }
+            if hasOneTap {
+                return "1-tap templates for Apple Pay, App Notifications & Bank SMS"
+            }
+            return "Apple Pay, App Notifications & optional Bank SMS"
+        }
+        return "Apple Pay & Bank SMS (App Notifications require iOS 27+)"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -351,18 +372,36 @@ struct SettingsView: View {
                 DirectionBHairlineRule()
 
                 NavigationLink {
-                    AutomationSetupView()
+                    AutomationSetupView(capabilities: shortcutCapabilities)
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Automation Setup")
                                 .font(DirectionBFont.bodyMedium)
                                 .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text("Apple Pay, iOS 26 App Notifications & optional Bank SMS")
+                            Text(automationSetupSubtitle)
                                 .font(DirectionBFont.caption)
                                 .foregroundStyle(DirectionBColor.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(shortcutConnectionSnapshot.isAnyChannelConnected ? "CONNECTED" : "SETUP")
+                            .font(DirectionBFont.monoBadge)
+                            .foregroundStyle(
+                                shortcutConnectionSnapshot.isAnyChannelConnected
+                                    ? DirectionBColor.green
+                                    : DirectionBColor.inkMuted
+                            )
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                shortcutConnectionSnapshot.isAnyChannelConnected
+                                    ? DirectionBColor.greenSoft
+                                    : DirectionBColor.surfaceRecessed,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
+                            .directionBSingleLineReadout()
 
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
@@ -372,6 +411,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-automation-setup-link")
 
                 DirectionBHairlineRule()
 
@@ -926,150 +966,6 @@ private struct DiagnosticRow: View {
                 .font(DirectionBFont.monoSmall)
                 .foregroundStyle(color)
                 .monospacedDigit()
-        }
-    }
-}
-
-struct AutomationSetupView: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                sectionCard("1 · APPLE PAY (RECOMMENDED · INSTANT)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("Zero-AI background logging on every Wallet tap", systemImage: "creditcard.and.123")
-                            .font(DirectionBFont.bodyMedium)
-                            .foregroundStyle(DirectionBColor.green)
-
-                        AutomationStep(number: 1, text: "Open Shortcuts → Automation → New Automation → Transaction.")
-                        AutomationStep(
-                            number: 2,
-                            text:
-                                "Select your Apple Wallet cards/passes, choose Run Immediately, "
-                                + "and open a New Blank Automation."
-                        )
-                        AutomationStep(
-                            number: 3,
-                            text: "Add Pocket Financer → Import Wallet Transaction."
-                        )
-                        AutomationStep(
-                            number: 4,
-                            text:
-                                "Map Amount → Shortcut Input Amount, Counterparty / Merchant → Merchant, "
-                                + "and Card or Pass → Card or Pass."
-                        )
-                    }
-                    .padding(14)
-                }
-
-                sectionCard("2 · iOS 26 APP NOTIFICATIONS (GLOBAL & UPI)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("Google Pay, PhonePe, Revolut, Monzo, Chase & Mail", systemImage: "bell.badge")
-                            .font(DirectionBFont.bodyMedium)
-                            .foregroundStyle(DirectionBColor.vermilion)
-
-                        AutomationStep(
-                            number: 1,
-                            text: "In Shortcuts → Automation, tap New Automation → Notification (iOS 26+)."
-                        )
-                        AutomationStep(
-                            number: 2,
-                            text:
-                                "Select your banking, wallet, or UPI apps. Do NOT select Pocket Financer "
-                                + "to avoid feedback loops."
-                        )
-                        AutomationStep(
-                            number: 3,
-                            text: "Choose Run Immediately, then add Pocket Financer → Import Transaction Alert."
-                        )
-                        AutomationStep(
-                            number: 4,
-                            text:
-                                "Map Message Body → Notification Body, Notification Title → Title, "
-                                + "and Source Application → App Name."
-                        )
-                    }
-                    .padding(14)
-                }
-
-                sectionCard("3 · OPTIONAL BANK SMS (MESSAGE TRIGGER)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("Optional — skip if your banks already send push alerts", systemImage: "message")
-                            .font(DirectionBFont.bodyMedium)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-
-                        AutomationStep(
-                            number: 1,
-                            text:
-                                "Create a Message automation with Message Contains set to a currency or verb "
-                                + "(e.g. Rs, INR, ₹, debited, or USD). Leave Sender empty and choose Run Immediately."
-                        )
-                        AutomationStep(
-                            number: 2,
-                            text:
-                                "Add Import Transaction Alert, set Message Body to Shortcut Input → Content once, "
-                                + "and leave Sender / Received At / Source Application blank."
-                        )
-
-                        Text(
-                            "When both a Wallet/App alert and a Bank SMS arrive for the same payment, "
-                                + "Pocket Financer merges them locally with zero double counting."
-                        )
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .padding(.top, 4)
-                    }
-                    .padding(14)
-                }
-
-                sectionCard("OPEN SHORTCUTS") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ShortcutsLink()
-                            .shortcutsLinkStyle(.automaticOutline)
-
-                        if let shortcutsURL = URL(string: "shortcuts://") {
-                            Link(destination: shortcutsURL) {
-                                Label("Launch Shortcuts", systemImage: "arrow.up.forward.app")
-                                    .font(DirectionBFont.monoSmall)
-                                    .foregroundStyle(DirectionBColor.vermilion)
-                            }
-                        }
-                    }
-                    .padding(14)
-                }
-
-                sectionCard("SYNTHETIC TEST ALERT") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(ManualAlertImportView.sample)
-                            .font(DirectionBFont.monoToken)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .textSelection(.enabled)
-                        Text("Never place a real account alert in screenshots, issues, or source control.")
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                    }
-                    .padding(14)
-                }
-            }
-            .padding(16)
-        }
-        .directionBCanvas()
-        .navigationTitle("Automation Setup")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func sectionCard<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(DirectionBFont.monoEyebrow)
-                .foregroundStyle(DirectionBColor.inkMuted)
-                .padding(.horizontal, 4)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
         }
     }
 }

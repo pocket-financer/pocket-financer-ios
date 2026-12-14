@@ -2,7 +2,7 @@
 
 ## System boundary and authority
 
-Pocket Financer cannot read the iOS Messages database. A user-created Shortcuts automation passes incoming message content to `Import Transaction Alert` (`ImportTransactionAlertIntent`), which durably writes an immutable `InboxAlert` into protected SwiftData storage and returns promptly without waiting for inference. Manual local import (`ManualAlertImportView`) uses the same durable admission boundary.
+Pocket Financer cannot read the iOS Messages database. User-created Shortcuts automations pass incoming alerts through two App Intents: `Import Transaction Alert` (`ImportTransactionAlertIntent`, accepting `body`, `title`, `subtitle` / `Notification Subtitle` on iOS 27+, `sender`, `receivedAt`, and `sourceApplication`) and `Import Wallet Transaction` (`ImportWalletTransactionIntent`, deterministic zero-AI intake for Apple Pay `Transaction` triggers). Both intents durably write an immutable `InboxAlert` into protected SwiftData storage and return promptly without waiting for inference. Manual local import (`ManualAlertImportView`) uses the same durable admission boundary.
 
 Foreground processing executes the single canonical SMS pipeline contract (`pocketfinancer.sms-pipeline/1`) synced from [`pocket-financer-intelligence`](https://github.com/pocket-financer/pocket-financer-intelligence):
 
@@ -37,11 +37,11 @@ flowchart LR
 | --- | --- | --- |
 | App | `PocketFinancer/App/` | `PocketFinancerApp`, `StoreBootstrapView` fail-closed loading/recovery, `AppRootView`, `PrivacyShieldView`, `PendingAlertDrainPolicy` |
 | Data | `PocketFinancer/Data/` | Versioned SwiftData schemas (`PocketFinancerSchemaV1`..`V7`), `AppDatabase`, `SecureStoreFilePolicy`, `SmsProcessingStore` (leases, fencing, trace/feedback hash chains, atomic settlement, projections), domain models |
-| Domain | `PocketFinancer/Domain/` | `AlertSourceIdentity`, `AlertProcessingDiagnostics` code presentation |
+| Domain | `PocketFinancer/Domain/` | `AlertSourceIdentity` (source channel resolution and canonical `[<App>]\n<Title>\n<Subtitle>\n<Body>` formatting), `AlertProcessingDiagnostics` code presentation |
 | Services | `PocketFinancer/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
-| Intents | `PocketFinancer/Intents/` | Background-safe `ImportTransactionAlertIntent` durable inbox admission |
-| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Home` (`CashFlowHeatmapEngine`, `CashFlowHeatmapCard`, `MonthlyStatementSheet`), `Transactions` (`TransactionsView`, `TimelineLedgerEngine`, `ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `UnifiedGroundedEditorSheet`, `VerifiedLedgerReceiptSheet`), and `Settings` |
-| Shared | `PocketFinancer/Shared/` | `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `LiveEngineInspectorSheet`, `Theme/` (`DirectionBColors`, `DirectionBTypography`, `DirectionBSurfaceModifiers`, `AppearanceSettings`, `RamsCounterbalanceMark`, `LiveEngineCoordinator`, `DirectionBTabBar`) |
+| Intents | `PocketFinancer/Intents/` | Background-safe `ImportTransactionAlertIntent` (including optional `subtitle` for iOS 27+ App Notifications) and `ImportWalletTransactionIntent` (deterministic Apple Pay intake) durable inbox admission |
+| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Shortcuts` (`AutomationSetupView`, `ShortcutSetupComponents`), `Home` (`CashFlowHeatmapEngine`, `CashFlowHeatmapCard`, `MonthlyStatementSheet`), `Transactions` (`TransactionsView`, `TimelineLedgerEngine`, `ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `UnifiedGroundedEditorSheet`, `VerifiedLedgerReceiptSheet`), and `Settings` |
+| Shared | `PocketFinancer/Shared/` | `ShortcutTemplates` (`ShortcutTemplateLinks`, `ShortcutPlatformCapabilities`, `ShortcutTemplate`, `ShortcutConnectionSnapshot`), `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `LiveEngineInspectorSheet`, `Theme/` (`DirectionBColors`, `DirectionBTypography`, `DirectionBSurfaceModifiers`, `AppearanceSettings`, `RamsCounterbalanceMark`, `LiveEngineCoordinator`, `DirectionBTabBar`) |
 | Contract assets | `PocketFinancer/Resources/SmsProcessing/` | `release-manifest.json` + 17 SHA-256-verified iOS schemas, profiles, and Apple FM prompt |
 
 ## Processing transparency and durable audit records

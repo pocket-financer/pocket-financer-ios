@@ -31,6 +31,7 @@ enum AlertSourceIdentity {
     nonisolated static func resolveSourceChannel(
         sourceApplication: String?,
         title: String? = nil,
+        subtitle: String? = nil,
         origin: AlertOrigin = .shortcut,
         explicitChannel: AlertSourceChannel? = nil
     ) -> AlertSourceChannel {
@@ -40,10 +41,11 @@ enum AlertSourceIdentity {
         let app = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let loweredApp = app.lowercased()
         let hasTitle = !(title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasSubtitle = !(subtitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if origin == .manual && (app.isEmpty || loweredApp == "pocket financer") {
             return .manual
         }
-        if (app.isEmpty || loweredApp == "messages" || loweredApp == "sms") && !hasTitle {
+        if (app.isEmpty || loweredApp == "messages" || loweredApp == "sms") && !hasTitle && !hasSubtitle {
             return .sms
         }
         if ["mail", "gmail", "outlook", "spark", "yahoo mail", "proton mail", "apple mail"].contains(loweredApp)
@@ -58,6 +60,7 @@ enum AlertSourceIdentity {
     nonisolated static func canonicalAlertBody(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sourceApplication: String? = nil,
         channel: AlertSourceChannel
     ) -> String {
@@ -69,6 +72,7 @@ enum AlertSourceIdentity {
 
         let trimmedApp = sourceApplication?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedSubtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         // Preserve already-canonicalized "[App]\n..." payloads without double-wrapping.
         if trimmedBody.hasPrefix("["),
@@ -84,6 +88,9 @@ enum AlertSourceIdentity {
         }
         if !trimmedTitle.isEmpty && trimmedTitle != trimmedBody {
             lines.append(trimmedTitle)
+        }
+        if !trimmedSubtitle.isEmpty && trimmedSubtitle != trimmedTitle && trimmedSubtitle != trimmedBody {
+            lines.append(trimmedSubtitle)
         }
         lines.append(body)
         return lines.joined(separator: "\n")

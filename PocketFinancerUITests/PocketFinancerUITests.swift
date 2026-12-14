@@ -273,6 +273,42 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
+    func testAutomationSetupSplitsIOS26AndIOS27Capabilities() throws {
+        let app26 = launchResetApp(
+            completedOnboarding: true,
+            confirmedCurrency: "INR",
+            iosMajorVersionOverride: 26
+        )
+        openAutomationSetup(in: app26)
+
+        XCTAssertTrue(app26.descendants(matching: .any)["automation-connection-banner"].waitForExistence(timeout: 5))
+        XCTAssertTrue(reveal(app26.descendants(matching: .any)["shortcut-template-card-apple-pay"], in: app26))
+        XCTAssertTrue(app26.buttons["shortcut-install-button-apple-pay"].exists)
+        XCTAssertTrue(reveal(app26.descendants(matching: .any)["shortcut-template-card-bank-sms"], in: app26))
+        XCTAssertTrue(app26.buttons["shortcut-install-button-bank-sms"].exists)
+        XCTAssertTrue(reveal(app26.descendants(matching: .any)["shortcut-template-card-app-notifications"], in: app26))
+        XCTAssertTrue(reveal(app26.staticTexts["shortcut-ios27-badge"], in: app26))
+        XCTAssertFalse(app26.buttons["shortcut-install-button-app-notifications"].exists)
+        app26.terminate()
+
+        let app27 = launchResetApp(
+            completedOnboarding: true,
+            confirmedCurrency: "INR",
+            iosMajorVersionOverride: 27
+        )
+        openAutomationSetup(in: app27)
+
+        XCTAssertTrue(app27.descendants(matching: .any)["automation-connection-banner"].waitForExistence(timeout: 5))
+        XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-apple-pay"], in: app27))
+        XCTAssertTrue(app27.buttons["shortcut-install-button-apple-pay"].exists)
+        XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-app-notifications"], in: app27))
+        XCTAssertTrue(app27.buttons["shortcut-install-button-app-notifications"].exists)
+        XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-bank-sms"], in: app27))
+        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms"].exists)
+        XCTAssertFalse(app27.staticTexts["shortcut-ios27-badge"].exists)
+    }
+
+    @MainActor
     func testHomeShowsSyncButtonAndPendingAlertStripWithoutAutoDrainingOnLaunch() throws {
         let app = launchResetApp(
             completedOnboarding: true,
@@ -462,10 +498,24 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
+    private func openAutomationSetup(in app: XCUIApplication) {
+        let settingsTab = app.tabBars.buttons["Settings"]
+        XCTAssertTrue(waitForHittable(settingsTab, timeout: 15))
+        settingsTab.tap()
+
+        let automationLink = app.buttons["settings-automation-setup-link"]
+        XCTAssertTrue(scrollToHittable(automationLink, in: app, maximumSwipes: 8))
+        automationLink.tap()
+
+        XCTAssertTrue(app.navigationBars["Automation Setup"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     private func launchResetApp(
         completedOnboarding: Bool = false,
         confirmedCurrency: String? = nil,
-        seedPendingAlert: Bool = false
+        seedPendingAlert: Bool = false,
+        iosMajorVersionOverride: Int? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -484,6 +534,12 @@ final class PocketFinancerUITests: XCTestCase {
             app.launchArguments += [
                 "-primaryCurrencyConfirmed", "YES",
                 "-primaryCurrencyCode", confirmedCurrency,
+            ]
+        }
+        if let iosMajorVersionOverride {
+            app.launchArguments += [
+                "--ui-testing-ios-major-version",
+                String(iosMajorVersionOverride),
             ]
         }
         app.launch()
