@@ -233,6 +233,7 @@ final class AlertIngestionService {
         origin: AlertOrigin,
         sourceChannel: AlertSourceChannel? = nil,
         smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
+        extractorEligibilityOverride: Bool? = nil,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
@@ -253,7 +254,8 @@ final class AlertIngestionService {
 
         return try await AlertIngestionService(
             context: database.container.mainContext,
-            smsExtractor: smsExtractor
+            smsExtractor: smsExtractor,
+            extractorEligibilityOverride: extractorEligibilityOverride
         ).ingest(
             body: body,
             title: title,

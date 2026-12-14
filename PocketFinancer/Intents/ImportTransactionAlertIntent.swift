@@ -94,6 +94,7 @@ struct ImportTransactionAlertIntent: AppIntent {
         sourceApplication: String?,
         defaults: UserDefaults = .standard,
         smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
+        extractorEligibilityOverride: Bool? = nil,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         },
@@ -121,6 +122,7 @@ struct ImportTransactionAlertIntent: AppIntent {
                     sourceApplication: sourceApplication,
                     origin: .shortcut,
                     smsExtractor: smsExtractor,
+                    extractorEligibilityOverride: extractorEligibilityOverride,
                     openDatabase: openDatabase
                 )
                 await DailySyncNotificationManager.postInstantOutcomeNotification(
