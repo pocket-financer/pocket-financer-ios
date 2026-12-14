@@ -346,7 +346,10 @@ struct ShortcutTemplateCard: View {
 
             DisclosureGroup("Manual setup steps", isExpanded: $manualStepsExpanded) {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(template.manualSteps.enumerated()), id: \.offset) { index, step in
+                    ForEach(
+                        Array(template.manualSteps(for: capabilities).enumerated()),
+                        id: \.offset
+                    ) { index, step in
                         AutomationStep(number: index + 1, text: step)
                     }
                 }
@@ -366,7 +369,10 @@ struct ShortcutTemplateCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ForEach(Array(template.manualSteps.enumerated()), id: \.offset) { index, step in
+            ForEach(
+                Array(template.manualSteps(for: capabilities).enumerated()),
+                id: \.offset
+            ) { index, step in
                 AutomationStep(number: index + 1, text: step)
             }
 

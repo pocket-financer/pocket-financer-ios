@@ -113,8 +113,48 @@ final class ShortcutTemplatesAndConnectionTests: XCTestCase {
             XCTAssertFalse(template.subtitle.isEmpty)
             XCTAssertFalse(template.symbolName.isEmpty)
             XCTAssertEqual(template.postImportChecklist.count, 3)
-            XCTAssertGreaterThanOrEqual(template.manualSteps.count, 3)
+            XCTAssertGreaterThanOrEqual(template.manualSteps(for: ios26).count, 3)
+            XCTAssertGreaterThanOrEqual(template.manualSteps(for: ios27).count, 3)
         }
+    }
+
+    func testManualStepsAndPostImportChecklistReflectIOS27VsIOS26UI() {
+        for kind in ShortcutTemplateKind.allCases {
+            let template = ShortcutTemplate(kind: kind)
+
+            let checklist = template.postImportChecklist.joined(separator: "\n")
+            XCTAssertTrue(checklist.contains("Automation"))
+            XCTAssertTrue(checklist.contains("Notify"))
+            XCTAssertTrue(checklist.contains("Show When Run"))
+            XCTAssertFalse(checklist.contains("Run Immediately"))
+
+            let ios27Steps = template.manualSteps(for: ios27).joined(separator: "\n")
+            XCTAssertTrue(ios27Steps.contains("Automation"))
+            XCTAssertTrue(ios27Steps.contains("Notify"))
+            XCTAssertTrue(ios27Steps.contains("Show When Run"))
+            XCTAssertFalse(ios27Steps.contains("Run Immediately"))
+        }
+
+        let applePay27 = ShortcutTemplate(kind: .applePay).manualSteps(for: ios27).joined(separator: "\n")
+        XCTAssertTrue(applePay27.contains("Wallet"))
+        XCTAssertFalse(applePay27.contains("choose Transaction"))
+        XCTAssertFalse(applePay27.contains("New Automation"))
+
+        let notifications27 = ShortcutTemplate(kind: .appNotifications).manualSteps(for: ios27).joined(separator: "\n")
+        XCTAssertTrue(notifications27.contains("Notification"))
+
+        let sms27 = ShortcutTemplate(kind: .bankSMS).manualSteps(for: ios27).joined(separator: "\n")
+        XCTAssertTrue(sms27.contains("Message"))
+
+        let applePay26 = ShortcutTemplate(kind: .applePay).manualSteps(for: ios26).joined(separator: "\n")
+        XCTAssertTrue(applePay26.contains("choose Transaction"))
+        XCTAssertTrue(applePay26.contains("Run Immediately"))
+        XCTAssertTrue(applePay26.contains("Show When Run"))
+
+        let sms26 = ShortcutTemplate(kind: .bankSMS).manualSteps(for: ios26).joined(separator: "\n")
+        XCTAssertTrue(sms26.contains("Message"))
+        XCTAssertTrue(sms26.contains("Run Immediately"))
+        XCTAssertTrue(sms26.contains("Show When Run"))
     }
 
     func testOrderedTemplatesResolveConfiguredLinksThroughValidator() {
