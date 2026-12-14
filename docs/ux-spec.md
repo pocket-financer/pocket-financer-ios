@@ -186,7 +186,12 @@ Plain `Settings` title (no buzzword subtitles) grouped cleanly into 6 sections m
    - `Appearance` 3-way segmented control: `Auto` (Follow System) · `Light` · `Dark`.
 2. **SMS & Permissions (Android) / Shortcuts Ingestion (iOS):**
    - *Android:* `Automatic SMS processing` switch + 3 real permission health rows (`Read messages`, `Receive new alerts`, `Background progress notifications`) showing `Allowed` (green) vs `Needs attention` (vermilion) with inline recovery buttons (`Restore SMS access` / `Allow notifications` / `App settings`) only when needed.
-   - *iOS:* `Automation Setup` navigation link, `ShortcutsLink` / Open Shortcuts, and `Retry Saved Alerts`.
+   - *iOS:* `Automation Setup` navigation link (OS-aware subtitle for iOS 26 vs. iOS 27+ and live connection state), `ShortcutsLink` / Open Shortcuts, and `Retry Saved Alerts`.
+     - **Automation Setup & Onboarding (Page 4) — OS-Aware Flow:**
+       - **Live Connection Banner (`ShortcutConnectionStatusBanner`):** Embedded in both Onboarding (compact) and **Settings → Automation Setup** (expanded), reactively reading `InboxAlert` (`origin == .shortcut`) to flip from `Waiting for first shortcut alert…` to `Connected · N of M channels active` with per-channel pills (`Apple Pay`, `Notifications` on iOS 27+, `Bank SMS`).
+       - **iOS 27+:** Shows 1-tap **Add to Shortcuts ↗** cards (when iCloud Shortcut template links are configured) with a 3-step post-import unlock checklist (toggle ON, select apps/cards/keyword & confirm Run Immediately, Allow Running When Locked / Always Allow) and a collapsible manual setup disclosure.
+       - **iOS 26:** Orders available channels first (**Apple Pay**, **Bank SMS**) with direct manual setup steps, and renders an honest `REQUIRES iOS 27+` (`amber` on `amberSoft`) badge on **App Notifications** with no dead-end instructions.
+       - **Synthetic Test Alert & Skippability:** `AutomationSetupView` includes a 1-tap `Copy Sample` action for end-to-end testing; Onboarding always allows skipping Shortcuts to Home where `+` Manual Entry / Paste Alert works immediately.
 3. **On-Device AI:**
    - *Android:* Active selected model (`Qwen3-0.6B Q8_0`, etc.), live status (`Ready` / `Downloaded` / `Downloading` / `Not prepared`), download progress panel, and Recommended Model Upgrade section when applicable.
    - *iOS:* `Apple Foundation Models` availability status + `Strict span coordinate check` switch.

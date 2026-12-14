@@ -184,6 +184,7 @@ final class AlertIngestionService {
     static func enqueueLive(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
@@ -212,6 +213,7 @@ final class AlertIngestionService {
         return try service.enqueue(
             body: body,
             title: title,
+            subtitle: subtitle,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
@@ -224,12 +226,14 @@ final class AlertIngestionService {
     static func ingestLive(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         origin: AlertOrigin,
         sourceChannel: AlertSourceChannel? = nil,
         smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
+        extractorEligibilityOverride: Bool? = nil,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         }
@@ -250,10 +254,12 @@ final class AlertIngestionService {
 
         return try await AlertIngestionService(
             context: database.container.mainContext,
-            smsExtractor: smsExtractor
+            smsExtractor: smsExtractor,
+            extractorEligibilityOverride: extractorEligibilityOverride
         ).ingest(
             body: body,
             title: title,
+            subtitle: subtitle,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,
@@ -282,6 +288,7 @@ final class AlertIngestionService {
     func enqueue(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
@@ -298,12 +305,14 @@ final class AlertIngestionService {
         let resolvedChannel = AlertSourceIdentity.resolveSourceChannel(
             sourceApplication: sourceApplication,
             title: title,
+            subtitle: subtitle,
             origin: origin,
             explicitChannel: sourceChannel
         )
         let canonicalBody = AlertSourceIdentity.canonicalAlertBody(
             body: body,
             title: title,
+            subtitle: subtitle,
             sourceApplication: sourceApplication,
             channel: resolvedChannel
         )
@@ -380,6 +389,7 @@ final class AlertIngestionService {
     func ingest(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
@@ -389,6 +399,7 @@ final class AlertIngestionService {
         let queued = try enqueue(
             body: body,
             title: title,
+            subtitle: subtitle,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication,

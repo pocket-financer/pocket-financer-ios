@@ -1,11 +1,32 @@
 import AppIntents
+import Foundation
 import SwiftUI
 
 struct OnboardingView: View {
     let onComplete: () -> Void
 
+    @Environment(\.openURL) private var openURL
     @State private var page = 0
     @State private var primaryCurrency = PrimaryCurrencySettings.currentCode
+
+    private var capabilities: ShortcutPlatformCapabilities {
+        ShortcutPlatformCapabilities.current
+    }
+
+    private var orderedTemplates: [ShortcutTemplate] {
+        ShortcutTemplate.ordered(for: capabilities)
+    }
+
+    private var hasConfiguredOneTapTemplates: Bool {
+        orderedTemplates.contains { $0.canUseOneTapInstall(on: capabilities) }
+    }
+
+    private var shortcutsSubtitle: String {
+        if capabilities.supportsNotificationTrigger {
+            return "Install pre-wired Shortcuts for Apple Pay, banking/UPI notifications, or Bank SMS."
+        }
+        return "Capture Apple Pay taps or Bank SMS via Shortcuts automations. App notifications unlock on iOS 27+."
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,45 +86,29 @@ struct OnboardingView: View {
                     showsBrandMark: false,
                     symbol: "command",
                     title: "Connect with Shortcuts",
-                    subtitle:
-                        "Capture Apple Pay taps, iOS 26 banking/UPI app notifications, or optional Bank SMS "
-                        + "via personal Shortcuts automations.",
+                    subtitle: shortcutsSubtitle,
                     tint: DirectionBColor.vermilion
                 ) {
                     VStack(alignment: .leading, spacing: 14) {
-                        AutomationStep(
-                            number: 1,
-                            text:
-                                "Apple Pay (Instant): Shortcuts → Transaction trigger → Import Wallet Transaction "
-                                + "(Amount, Counterparty / Merchant, Card or Pass)."
-                        )
-                        AutomationStep(
-                            number: 2,
-                            text:
-                                "iOS 26 App Notifications: Shortcuts → Notification trigger for your bank, wallet, "
-                                + "or UPI apps → Import Transaction Alert (Body, Notification Title, Source App)."
-                        )
-                        AutomationStep(
-                            number: 3,
-                            text:
-                                "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / $) → "
-                                + "Import Transaction Alert (Shortcut Input → Content)."
-                        )
-                        AutomationStep(number: 4, text: "Choose Run Immediately when iOS offers it.")
+                        ShortcutConnectionStatusBanner(capabilities: capabilities, isCompact: true)
 
-                        ShortcutsLink()
-                            .shortcutsLinkStyle(.automaticOutline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 4)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if hasConfiguredOneTapTemplates {
+                                onboardingOneTapTemplatesContent
+                            } else {
+                                onboardingManualSetupContent
+                            }
 
-                        Text(
-                            "You can finish setup later in Settings → Automation Setup. "
-                                + "Manual + entry is always ready."
-                        )
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
+                            Text(
+                                "You can finish setup later in Settings → Automation Setup. "
+                                    + "Manual + entry is always ready."
+                            )
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                     }
-                    .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
                 }
                 .tag(3)
             }
@@ -133,6 +138,149 @@ struct OnboardingView: View {
             .accessibilityIdentifier(page < 3 ? "onboarding-continue" : "onboarding-finish")
         }
         .directionBCanvas()
+    }
+
+    private var onboardingOneTapTemplatesContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(orderedTemplates.enumerated()), id: \.element.id) { index, template in
+                if index > 0 {
+                    DirectionBHairlineRule()
+                }
+                onboardingTemplateRow(for: template)
+            }
+
+            Text("After adding, toggle the automation ON and pick your apps or cards.")
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func onboardingTemplateRow(for template: ShortcutTemplate) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: template.symbolName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(template.tint.color)
+                .frame(width: 28, height: 28)
+                .background(
+                    template.tint.softColor,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(template.title)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                Text(template.subtitle)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if template.canUseOneTapInstall(on: capabilities), let url = template.iCloudURL {
+                Button {
+                    openURL(url)
+                } label: {
+                    Text("Add ↗")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.canvas)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            DirectionBColor.inkPrimary,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("shortcut-install-button-\(template.id)")
+            } else {
+                Button {
+                    if let shortcutsURL = URL(string: "shortcuts://") {
+                        openURL(shortcutsURL)
+                    }
+                } label: {
+                    Text("Setup ↗")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.vermilion)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            DirectionBColor.vermilionSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .directionBSingleLineReadout()
+                .accessibilityIdentifier("shortcut-install-button-\(template.id)")
+            }
+        }
+    }
+
+    private var onboardingManualSetupContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AutomationStep(
+                number: 1,
+                text:
+                    "Apple Pay (Instant): Shortcuts → Transaction trigger → Import Wallet Transaction "
+                    + "(Amount, Counterparty / Merchant, Card or Pass)."
+            )
+
+            if capabilities.supportsNotificationTrigger {
+                AutomationStep(
+                    number: 2,
+                    text:
+                        "App Notifications: Shortcuts → Notification trigger for your bank, wallet, "
+                        + "or UPI apps → Import Transaction Alert (Notification Body, Title, Subtitle, App Name)."
+                )
+                AutomationStep(
+                    number: 3,
+                    text:
+                        "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / debited) → "
+                        + "Import Transaction Alert (Shortcut Input → Content)."
+                )
+                AutomationStep(number: 4, text: "Choose Run Immediately when iOS offers it.")
+            } else {
+                AutomationStep(
+                    number: 2,
+                    text:
+                        "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / debited) → "
+                        + "Import Transaction Alert (Shortcut Input → Content)."
+                )
+                AutomationStep(number: 3, text: "Choose Run Immediately when iOS offers it.")
+
+                HStack(alignment: .top, spacing: 8) {
+                    Text("iOS 27+")
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.amber)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            DirectionBColor.amberSoft,
+                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                        )
+                        .directionBSingleLineReadout()
+                        .accessibilityIdentifier("shortcut-ios27-badge")
+
+                    Text(
+                        "App Notifications (Google Pay, PhonePe, Revolut, Monzo, Chase) "
+                            + "require iOS 27+. Apple Pay and Bank SMS work now on iOS 26."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .directionBRecessed(cornerRadius: DirectionBRadius.row)
+            }
+
+            ShortcutsLink()
+                .shortcutsLinkStyle(.automaticOutline)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+        }
     }
 }
 
@@ -189,24 +337,5 @@ private struct PrivacyPoint: View {
             .font(DirectionBFont.bodyMedium)
             .foregroundStyle(DirectionBColor.inkPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct AutomationStep: View {
-    let number: Int
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text("\(number)")
-                .font(DirectionBFont.monoBadge)
-                .foregroundStyle(DirectionBColor.canvas)
-                .frame(width: 24, height: 24)
-                .background(DirectionBColor.inkPrimary, in: Circle())
-            Text(text)
-                .font(DirectionBFont.body)
-                .foregroundStyle(DirectionBColor.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }

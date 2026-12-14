@@ -338,6 +338,7 @@ final class DailySyncNotificationAndBatchTests: XCTestCase {
             defaults: defaults,
             smsExtractor: FixedSmsExtractor(
                 rawOutput: try TestFixtures.strictPostedOutput(for: TestFixtures.validBody)),
+            extractorEligibilityOverride: true,
             openDatabase: { instantDB },
             notificationClient: instantClient
         )

@@ -4,9 +4,22 @@ Run this checklist on a signed, Apple Intelligence-capable iPhone before treatin
 
 ## Prerequisites
 
-- Physical Apple Intelligence-capable iPhone running iOS 26+.
+- Physical Apple Intelligence-capable iPhone running iOS 26+ (and an iOS 27+ device when validating 1-tap iCloud Shortcut links and the `Notification` trigger).
 - iPhone and Siri languages aligned to supported English (`en-US` model check); iPhone Region may remain India.
-- Local signing configured in ignored `Config/Signing.local.xcconfig` (`DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`).
+- Local signing configured in ignored `Config/Signing.local.xcconfig` (`DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`). When authoring or testing iCloud Shortcut links on iOS 27+, keep `PRODUCT_BUNDLE_IDENTIFIER = com.manisharadwad.pocketfinancer` (from [Config/App.xcconfig](../Config/App.xcconfig)) so Shortcuts resolves the production AppIntent actions.
+
+## iOS 26 vs. iOS 27+ Shortcuts onboarding & setup matrix
+
+1. **iOS 26 (simulator or physical iPhone):**
+   - Walk through **Onboarding** page 4 (`Connect with Shortcuts`) and **Settings → Automation Setup**.
+   - Confirm **Apple Pay** and **Bank SMS** appear first with direct manual setup steps, and **App Notifications** displays the `REQUIRES iOS 27+` badge without dead-end instructions.
+   - Verify **Copy Sample** in **Settings → Automation Setup** copies the synthetic test alert, and confirm skipping Shortcuts during onboarding reaches Home cleanly with `+` Manual Entry / Paste Alert working end-to-end (App Store Review Guideline 2.1 check).
+   - Trigger an Apple Pay or Bank SMS automation and verify `ShortcutConnectionStatusBanner` flips from `Waiting for first shortcut alert…` to `Connected` with the matching channel pill checked.
+2. **iOS 27+ physical iPhone (once iCloud Shortcut links are configured in `ShortcutTemplates.swift`):**
+   - Tap **Add to Shortcuts ↗** on each of the 3 channel cards (**Apple Pay**, **App Notifications**, **Bank SMS**) and confirm iOS opens Apple's native **Add Shortcut** sheet with the trigger and Pocket Financer intent pre-wired (including `Notification Subtitle` on App Notifications).
+   - Follow the post-import checklist on each imported shortcut: toggle the automation **ON**, choose cards/apps/SMS keyword, confirm **Run Immediately** and **Allow Running When Locked**, and tap **Always Allow** on first run.
+   - Trigger a real or synthetic notification containing `Title`, `Subtitle`, and `Notification Body`; confirm it canonicalizes to `[<App>]\n<Title>\n<Subtitle>\n<Body>` (omitting duplicate/empty lines) and flips `ShortcutConnectionStatusBanner` to `Connected` with the **Notifications** pill checked.
+   - Confirm skipping Shortcuts during onboarding reaches Home cleanly and `+` Manual Entry / Paste Alert works without any Shortcuts installed.
 
 ## Pipeline and Shortcuts matrix
 

@@ -35,6 +35,9 @@ struct ImportTransactionAlertIntent: AppIntent {
     @Parameter(title: "Notification Title")
     var title: String?
 
+    @Parameter(title: "Notification Subtitle")
+    var subtitle: String?
+
     @Parameter(title: "Sender")
     var sender: String?
 
@@ -53,12 +56,14 @@ struct ImportTransactionAlertIntent: AppIntent {
     init(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String? = nil,
         receivedAt: Date? = nil,
         sourceApplication: String? = nil
     ) {
         self.body = body
         self.title = title
+        self.subtitle = subtitle
         self.sender = sender
         self.receivedAt = receivedAt
         self.sourceApplication = sourceApplication
@@ -68,6 +73,7 @@ struct ImportTransactionAlertIntent: AppIntent {
         let receipt = try await Self.execute(
             body: body,
             title: title,
+            subtitle: subtitle,
             sender: sender,
             receivedAt: receivedAt,
             sourceApplication: sourceApplication
@@ -82,11 +88,13 @@ struct ImportTransactionAlertIntent: AppIntent {
     static func execute(
         body: String,
         title: String? = nil,
+        subtitle: String? = nil,
         sender: String?,
         receivedAt: Date?,
         sourceApplication: String?,
         defaults: UserDefaults = .standard,
         smsExtractor: any AlertExtracting = FoundationSmsExtractor(),
+        extractorEligibilityOverride: Bool? = nil,
         openDatabase: @MainActor () async throws -> AppDatabase = {
             try await AppDatabase.openShared()
         },
@@ -108,11 +116,13 @@ struct ImportTransactionAlertIntent: AppIntent {
                 let receipt = try await AlertIngestionService.ingestLive(
                     body: body,
                     title: title,
+                    subtitle: subtitle,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
                     origin: .shortcut,
                     smsExtractor: smsExtractor,
+                    extractorEligibilityOverride: extractorEligibilityOverride,
                     openDatabase: openDatabase
                 )
                 await DailySyncNotificationManager.postInstantOutcomeNotification(
@@ -134,6 +144,7 @@ struct ImportTransactionAlertIntent: AppIntent {
                 let receipt = try service.enqueue(
                     body: body,
                     title: title,
+                    subtitle: subtitle,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
@@ -152,6 +163,7 @@ struct ImportTransactionAlertIntent: AppIntent {
                 return try await AlertIngestionService.enqueueLive(
                     body: body,
                     title: title,
+                    subtitle: subtitle,
                     sender: sender,
                     receivedAt: receivedAt,
                     sourceApplication: sourceApplication,
