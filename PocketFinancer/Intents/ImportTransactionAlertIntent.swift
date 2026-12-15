@@ -48,7 +48,13 @@ struct ImportTransactionAlertIntent: AppIntent {
     var sourceApplication: String?
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Import transaction alert from \(\.$body)")
+        Summary("Import transaction alert from \(\.$body)") {
+            \.$title
+            \.$subtitle
+            \.$sender
+            \.$receivedAt
+            \.$sourceApplication
+        }
     }
 
     init() {}

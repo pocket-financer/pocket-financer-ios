@@ -4,7 +4,7 @@ import Foundation
 /// `com.manisharadwad.pocketfinancer`. Leave a link `nil` until it is published; any `nil`
 /// template gracefully falls back to manual setup steps.
 nonisolated enum ShortcutTemplateLinks {
-    /// Template 1: Apple Pay (`Transaction` trigger -> `Import Wallet Transaction`).
+    /// Template 1: Apple Pay (`Wallet` trigger -> `Import Wallet Transaction`).
     static let applePayURLString: String? = nil
 
     /// Template 2: App Notifications (`Notification` trigger -> `Import Transaction Alert`, iOS 27+).
@@ -189,34 +189,63 @@ nonisolated struct ShortcutTemplate: Identifiable, Equatable, Sendable {
 
     var postImportChecklist: [String] {
         [
-            "Open the imported automation in Shortcuts and toggle it ON.",
-            "Choose your \(selectionNoun) and confirm Run Immediately.",
-            "Enable Allow Running When Locked, then tap Always Allow on the first run.",
+            "Open the imported shortcut and toggle Automation ON on the trigger card.",
+            "Choose your \(selectionNoun), keep Notify OFF, and keep Show When Run OFF on the Pocket Financer action.",
+            "Allow running when locked if offered, and tap Always Allow if prompted on the first run.",
         ]
     }
 
-    var manualSteps: [String] {
+    func manualSteps(for capabilities: ShortcutPlatformCapabilities) -> [String] {
+        if capabilities.supportsShareableAutomations {
+            ios27ManualSteps
+        } else {
+            ios26ManualSteps
+        }
+    }
+
+    private var ios27ManualSteps: [String] {
         switch kind {
         case .applePay:
             [
-                "In Shortcuts, open Automation and tap New Automation, then choose Transaction.",
-                "Select your cards and choose Run Immediately.",
-                "Add Pocket Financer > Import Wallet Transaction.",
-                "Map Amount, Merchant, and Card or Pass from the Shortcut Input.",
+                "Create a New Shortcut, open the Automation category, and add Wallet (Apps -> Wallet).",
+                "Select your cards or passes, keep Automation ON, and toggle Notify OFF.",
+                "Add Pocket Financer -> Import Wallet Transaction and tap (⌄) to expand all fields.",
+                "Map Amount, Merchant, and Card or Pass from Shortcut Input, and toggle Show When Run OFF.",
             ]
         case .appNotifications:
             [
-                "In Shortcuts, open Automation and tap New Automation, then choose Notification.",
-                "Select your banking, UPI, or wallet apps and choose Run Immediately.",
-                "Add Pocket Financer > Import Transaction Alert.",
-                "Map Notification Body, Title, Subtitle, and App Name from the Shortcut Input.",
+                "Create a New Shortcut, open the Automation category, and add Notification (Apps -> Notification).",
+                "Select your banking, UPI, or wallet apps, keep Automation ON, and toggle Notify OFF.",
+                "Add Pocket Financer -> Import Transaction Alert and tap (⌄) to expand all fields.",
+                "Map Notification Body, Title, Subtitle, and App Name, and toggle Show When Run OFF.",
             ]
         case .bankSMS:
             [
-                "In Shortcuts, open Automation and tap New Automation, then choose Message.",
-                "Set a keyword such as debited and choose Run Immediately.",
-                "Add Pocket Financer > Import Transaction Alert.",
-                "Map Message Body to the Content of the Shortcut Input.",
+                "Create a New Shortcut, open the Automation category, and add Message (Communication -> Message).",
+                "Set a keyword such as debited, keep Automation ON, and toggle Notify OFF.",
+                "Add Pocket Financer -> Import Transaction Alert and tap (⌄) to expand all fields.",
+                "Map Message Body to Shortcut Input Content, and toggle Show When Run OFF.",
+            ]
+        }
+    }
+
+    private var ios26ManualSteps: [String] {
+        switch kind {
+        case .applePay:
+            [
+                "In Shortcuts, open the Automation tab, tap New Automation, and choose Transaction.",
+                "Select your cards, choose Run Immediately, and tap New Blank Automation.",
+                "Add Pocket Financer -> Import Wallet Transaction and tap (⌄) to expand all fields.",
+                "Map Amount, Merchant, and Card or Pass from Shortcut Input, and toggle Show When Run OFF.",
+            ]
+        case .appNotifications:
+            ios27ManualSteps
+        case .bankSMS:
+            [
+                "In Shortcuts, open the Automation tab, tap New Automation, and choose Message.",
+                "Set a keyword such as debited, choose Run Immediately, and tap New Blank Automation.",
+                "Add Pocket Financer -> Import Transaction Alert and tap (⌄) to expand all fields.",
+                "Map Message Body to Shortcut Input Content, and toggle Show When Run OFF.",
             ]
         }
     }
@@ -224,11 +253,11 @@ nonisolated struct ShortcutTemplate: Identifiable, Equatable, Sendable {
     private var selectionNoun: String {
         switch kind {
         case .applePay:
-            "cards"
+            "cards or passes"
         case .appNotifications:
-            "apps"
+            "banking, UPI, or wallet apps"
         case .bankSMS:
-            "keywords"
+            "SMS keyword"
         }
     }
 

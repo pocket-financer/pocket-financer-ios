@@ -149,10 +149,13 @@ struct OnboardingView: View {
                 onboardingTemplateRow(for: template)
             }
 
-            Text("After adding, toggle the automation ON and pick your apps or cards.")
-                .font(DirectionBFont.caption)
-                .foregroundStyle(DirectionBColor.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "After adding, toggle Automation ON, pick your cards, apps, or keyword, "
+                    + "and keep Notify and Show When Run OFF."
+            )
+            .font(DirectionBFont.caption)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -220,35 +223,51 @@ struct OnboardingView: View {
 
     private var onboardingManualSetupContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AutomationStep(
-                number: 1,
-                text:
-                    "Apple Pay (Instant): Shortcuts → Transaction trigger → Import Wallet Transaction "
-                    + "(Amount, Counterparty / Merchant, Card or Pass)."
-            )
-
             if capabilities.supportsNotificationTrigger {
+                AutomationStep(
+                    number: 1,
+                    text:
+                        "Apple Pay (Instant): New Shortcut → Automation → Wallet "
+                        + "(\"When I tap a Wallet Card or Pass\") → Import Wallet Transaction "
+                        + "(expand (⌄) for Amount, Merchant, Card or Pass)."
+                )
                 AutomationStep(
                     number: 2,
                     text:
-                        "App Notifications: Shortcuts → Notification trigger for your bank, wallet, "
-                        + "or UPI apps → Import Transaction Alert (Notification Body, Title, Subtitle, App Name)."
+                        "App Notifications: New Shortcut → Automation → Notification for your bank, wallet, "
+                        + "or UPI apps → Import Transaction Alert (expand (⌄) for Body, Title, Subtitle, App Name)."
                 )
                 AutomationStep(
                     number: 3,
                     text:
-                        "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / debited) → "
+                        "Optional Bank SMS: New Shortcut → Automation → Message (Contains Rs / INR / ₹ / debited) → "
                         + "Import Transaction Alert (Shortcut Input → Content)."
                 )
-                AutomationStep(number: 4, text: "Choose Run Immediately when iOS offers it.")
+                AutomationStep(
+                    number: 4,
+                    text:
+                        "Keep Automation ON and Notify OFF on the trigger card, "
+                        + "and toggle Show When Run OFF on the Pocket Financer action."
+                )
             } else {
+                AutomationStep(
+                    number: 1,
+                    text:
+                        "Apple Pay (Instant): Shortcuts → Automation tab → New Automation → Transaction → "
+                        + "Import Wallet Transaction (Amount, Counterparty / Merchant, Card or Pass)."
+                )
                 AutomationStep(
                     number: 2,
                     text:
-                        "Optional Bank SMS: Shortcuts → Message trigger (Contains Rs / INR / ₹ / debited) → "
-                        + "Import Transaction Alert (Shortcut Input → Content)."
+                        "Optional Bank SMS: Shortcuts → Automation tab → New Automation → Message "
+                        + "(Contains Rs / INR / ₹ / debited) → Import Transaction Alert (Shortcut Input → Content)."
                 )
-                AutomationStep(number: 3, text: "Choose Run Immediately when iOS offers it.")
+                AutomationStep(
+                    number: 3,
+                    text:
+                        "Choose Run Immediately when iOS offers it, "
+                        + "and toggle Show When Run OFF on the Pocket Financer action."
+                )
 
                 HStack(alignment: .top, spacing: 8) {
                     Text("iOS 27+")

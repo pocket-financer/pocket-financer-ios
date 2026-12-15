@@ -24,7 +24,11 @@ struct ImportWalletTransactionIntent: AppIntent {
     var currencyCode: String?
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Import wallet transaction of \(\.$amountText)")
+        Summary("Import wallet transaction of \(\.$amountText)") {
+            \.$counterparty
+            \.$cardOrPassName
+            \.$currencyCode
+        }
     }
 
     init() {}
