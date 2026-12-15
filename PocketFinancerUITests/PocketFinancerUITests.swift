@@ -442,28 +442,48 @@ final class PocketFinancerUITests: XCTestCase {
     @MainActor
     private func assignWordChip(in app: XCUIApplication, fieldSwitchID: String, tokenText: String) {
         let fieldSwitch = app.buttons[fieldSwitchID]
+        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
+        let assigningLabel = app.staticTexts["Assigning: \(fieldName)"]
+
         XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 5))
         fieldSwitch.tap()
+        if !assigningLabel.waitForExistence(timeout: 3) {
+            XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
+            fieldSwitch.tap()
+            XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+        }
 
-        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
-        _ = app.staticTexts["Assigning: \(fieldName)"].waitForExistence(timeout: 3)
-
-        let wordChip = app.buttons[tokenText]
+        let wordChip = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'grounded-word-chip-' AND label == %@", tokenText)
+        ).firstMatch
         XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
         wordChip.tap()
 
-        let assignedPredicate = NSPredicate(format: "NOT (label CONTAINS[c] %@)", "Tap")
-        let assignedExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
-        if XCTWaiter.wait(for: [assignedExpectation], timeout: 2.0) != .completed {
+        if !waitForFieldAssigned(fieldSwitch, timeout: 5.0) {
+            if !assigningLabel.exists {
+                XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
+                fieldSwitch.tap()
+                XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+            }
             XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
             wordChip.tap()
-            let retryExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [retryExpectation], timeout: 3.0),
-                .completed,
+            XCTAssertTrue(
+                waitForFieldAssigned(fieldSwitch, timeout: 5.0),
                 "Expected \(fieldSwitchID) to update after tapping \(tokenText)"
             )
         }
+    }
+
+    @MainActor
+    private func waitForFieldAssigned(_ fieldSwitch: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if fieldSwitch.exists && !fieldSwitch.label.localizedCaseInsensitiveContains("Tap") {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return fieldSwitch.exists && !fieldSwitch.label.localizedCaseInsensitiveContains("Tap")
     }
 
     @MainActor
