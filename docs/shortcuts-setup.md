@@ -1,6 +1,6 @@
 # Shortcuts Automation Setup (iOS 26 & iOS 27+)
 
-Pocket Financer cannot create, read, or modify personal Shortcuts automations. This one-time setup belongs to the iPhone owner. Pocket Financer supports **three independent intake channels** that merge automatically with zero double-counting:
+StillCent cannot create, read, or modify personal Shortcuts automations. This one-time setup belongs to the iPhone owner. StillCent supports **three independent intake channels** that merge automatically with zero double-counting:
 
 1. **Apple Pay (`Wallet` trigger on iOS 27+ / `Transaction` trigger on iOS 26 → `Import Wallet Transaction`)** — zero-AI instant background logging (**iOS 26 & iOS 27+**)
 2. **App Notifications (`Notification` trigger → `Import Transaction Alert`)** — global banking, wallet, UPI, and mail notifications (**iOS 27+ only**)
@@ -16,7 +16,7 @@ Pocket Financer cannot create, read, or modify personal Shortcuts automations. T
 
 ## Before starting
 
-1. Install the latest Pocket Financer build and open it once so iOS indexes `Import Wallet Transaction` and `Import Transaction Alert` (including all optional parameters under `(⌄)` such as `Notification Subtitle`).
+1. Install the latest StillCent build and open it once so iOS indexes `Import Wallet Transaction` and `Import Transaction Alert` (including all optional parameters under `(⌄)` such as `Notification Subtitle`).
 2. Complete onboarding and confirm your primary currency.
 3. Never put a real bank SMS or account identifier in a screenshot, issue, or repository.
 
@@ -24,18 +24,18 @@ Pocket Financer cannot create, read, or modify personal Shortcuts automations. T
 
 ## Quick Install (iOS 27+ Only)
 
-On **iOS 27+**, you can install pre-wired automation templates in one tap directly from **Onboarding** or **Settings → Automation Setup** once the template iCloud Shortcut links are configured in [ShortcutTemplates.swift](../PocketFinancer/Shared/ShortcutTemplates.swift):
+On **iOS 27+**, you can install pre-wired automation templates in one tap directly from **Onboarding** or **Settings → Automation Setup** once the template iCloud Shortcut links are configured in [ShortcutTemplates.swift](../StillCent/Shared/ShortcutTemplates.swift):
 
-1. Tap **Add to Shortcuts ↗** on any channel card (**Apple Pay**, **App Notifications**, or **Bank SMS**) to open Apple's native **Add Shortcut** sheet with the inline trigger and Pocket Financer action pre-wired.
+1. Tap **Add to Shortcuts ↗** on any channel card (**Apple Pay**, **App Notifications**, or **Bank SMS**) to open Apple's native **Add Shortcut** sheet with the inline trigger and StillCent action pre-wired.
 2. Tap **Add Shortcut**.
 3. **Unlock the imported automation** (Apple always delivers shared automations with the trigger toggled **OFF** for security):
    - Open the imported shortcut in **Shortcuts** and toggle **`Automation` ON**.
    - Pick your cards/passes (Apple Pay), financial/mail apps (App Notifications), or SMS keyword (Bank SMS), and keep **`Notify` OFF** for silent background execution.
-   - Confirm **`Show When Run` is OFF** inside the Pocket Financer action's **`(⌄)`** disclosure, and allow running when locked / tap **Always Allow** if prompted on first run.
+   - Confirm **`Show When Run` is OFF** inside the StillCent action's **`(⌄)`** disclosure, and allow running when locked / tap **Always Allow** if prompted on first run.
 
 ### Live Connection Verification
 
-Both **Onboarding** and **Settings → Automation Setup** display a live connection status banner (`ShortcutConnectionStatusBanner`). As soon as Pocket Financer receives its first alert from any Shortcuts automation—including a synthetic test alert—the banner flips automatically from **Waiting for first shortcut alert…** to **Connected** and marks the active channel pill.
+Both **Onboarding** and **Settings → Automation Setup** display a live connection status banner (`ShortcutConnectionStatusBanner`). As soon as StillCent receives its first alert from any Shortcuts automation—including a synthetic test alert—the banner flips automatically from **Waiting for first shortcut alert…** to **Connected** and marks the active channel pill.
 
 > **On iOS 26 (or offline):** Use the direct manual setup steps below for **Option 1 (Apple Pay)** and **Option 3 (Bank SMS)**. OS-aware manual setup steps also remain available inside an expandable section on every iOS 27+ template card.
 
@@ -48,8 +48,8 @@ Both **Onboarding** and **Settings → Automation Setup** display a live connect
 1. Open **Shortcuts** and tap **`+`** to create a new shortcut (dismiss/bypass the *"Describe a Shortcut"* prompt if shown).
 2. In the action picker, open **`Automation`** → **`Apps`** → **`Wallet`** (*"When I tap a Wallet Card or Pass"*).
 3. Select the cards or passes you want to track (or **All Cards**), keep **`Automation` ON**, and toggle **`Notify` OFF** for silent background execution.
-4. Add **Apps → Pocket Financer → Import Wallet Transaction**.
-5. Expand the blue **`(⌄)`** chevron on the Pocket Financer action to reveal all optional parameters and map from **Shortcut Input**:
+4. Add **Apps → StillCent → Import Wallet Transaction**.
+5. Expand the blue **`(⌄)`** chevron on the StillCent action to reveal all optional parameters and map from **Shortcut Input**:
    - **Amount** → `Amount`
    - **Counterparty / Merchant** → `Merchant`
    - **Card or Pass** → `Card or Pass`
@@ -62,7 +62,7 @@ Both **Onboarding** and **Settings → Automation Setup** display a live connect
 2. Choose **Transaction** (Wallet).
 3. Select the cards or passes you want to track (or **All Cards**).
 4. Choose **Run Immediately**, then tap **Next** → **New Blank Automation**.
-5. Tap **Add Action** → **Apps → Pocket Financer → Import Wallet Transaction**.
+5. Tap **Add Action** → **Apps → StillCent → Import Wallet Transaction**.
 6. Expand **`(⌄)`** to map parameters from **Shortcut Input** (**Amount** → `Amount`, **Counterparty / Merchant** → `Merchant`, **Card or Pass** → `Card or Pass`, **Currency** optional) and toggle **`Show When Run` OFF**.
 7. Tap **Done**.
 
@@ -77,10 +77,10 @@ Use this on **iOS 27+** for Google Pay, PhonePe, Paytm, Monzo, Revolut, Wise, Ch
 1. Open **Shortcuts** and tap **`+`** to create a new shortcut (dismiss/bypass the *"Describe a Shortcut"* prompt if shown).
 2. In the action picker, open **`Automation`** → **`Apps`** → **`Notification`** (*"When I receive a notification from ..."*).
 3. Select the financial or mail apps you want to monitor.
-   - **Important:** Never select **Pocket Financer** itself (Pocket Financer also rejects self-notifications automatically as a loop guard).
+   - **Important:** Never select **StillCent** itself (StillCent also rejects self-notifications automatically as a loop guard).
 4. Keep **`Automation` ON** and toggle **`Notify` OFF** for silent background execution.
-5. Add **Apps → Pocket Financer → Import Transaction Alert**.
-6. Expand the blue **`(⌄)`** chevron on the Pocket Financer action to reveal all optional parameters and map all 4 Shortcut variables from **Shortcut Input**:
+5. Add **Apps → StillCent → Import Transaction Alert**.
+6. Expand the blue **`(⌄)`** chevron on the StillCent action to reveal all optional parameters and map all 4 Shortcut variables from **Shortcut Input**:
    - **Message Body** → `Notification Body`
    - **Notification Title** → `Title`
    - **Notification Subtitle** → `Subtitle`
@@ -88,7 +88,7 @@ Use this on **iOS 27+** for Google Pay, PhonePe, Paytm, Monzo, Revolut, Wise, Ch
    - Leave **Sender** and **Received At** empty.
 7. Toggle **`Show When Run` OFF** and tap **Done**.
 
-Pocket Financer canonically formats notifications as:
+StillCent canonically formats notifications as:
 
 ```text
 [<Source Application>]
@@ -111,7 +111,7 @@ If your banks send push notifications (on iOS 27+) or you use Apple Pay exclusiv
 2. In the action picker, open **`Automation`** → **`Communication`** → **`Message`** (do not pick **Find Messages**).
 3. Leave **Sender** empty and set **Message Contains** to a currency or verb token (create separate shortcuts for `Rs`, `INR`, `₹`, or `$`, `EUR`, `debited` — Apple joins multiple criteria inside one trigger with **AND**).
 4. Keep **`Automation` ON** and toggle **`Notify` OFF** for silent background execution.
-5. Add **Apps → Pocket Financer → Import Transaction Alert**.
+5. Add **Apps → StillCent → Import Transaction Alert**.
 6. Set **Message Body** to **Shortcut Input → Content**. Expand the blue **`(⌄)`** chevron to confirm **Notification Title**, **Notification Subtitle**, **Sender**, **Received At**, and **Source Application** are empty, and toggle **`Show When Run` OFF**.
 7. Tap **Done**.
 
@@ -121,7 +121,7 @@ If your banks send push notifications (on iOS 27+) or you use Apple Pay exclusiv
 2. Under **Communication**, choose **Message** (do not pick **Find Messages**).
 3. Leave **Sender** empty and set **Message Contains** to a currency or verb token (create separate automations for `Rs`, `INR`, `₹`, or `$`, `EUR`, `debited` — Apple joins multiple criteria inside one trigger with **AND**).
 4. Choose **Run Immediately**, then tap **Next** → **New Blank Automation**.
-5. Add **Apps → Pocket Financer → Import Transaction Alert**.
+5. Add **Apps → StillCent → Import Transaction Alert**.
 6. Set **Message Body** to **Shortcut Input → Content**, expand **`(⌄)`** to leave **Sender**, **Notification Title**, **Notification Subtitle**, **Received At**, and **Source Application** empty, and toggle **`Show When Run` OFF**.
 7. Tap **Done**.
 
@@ -131,13 +131,13 @@ If your banks send push notifications (on iOS 27+) or you use Apple Pay exclusiv
 
 Shortcuts binds third-party AppIntent actions to the app's bundle identifier. Before authoring or updating the 3 iCloud Shortcut links on an **iOS 27+ iPhone**:
 
-1. **Verify the production bundle ID:** Local `Config/Signing.local.xcconfig` overrides `PRODUCT_BUNDLE_IDENTIFIER` (for example with a `.dev` suffix for local Xcode testing). Production iCloud links **must** be exported from a build using **`com.manisharadwad.pocketfinancer`** (defined in [Config/App.xcconfig](../Config/App.xcconfig)); otherwise published links will not resolve the App Store or TestFlight build.
-2. **Clean install & re-index parameters:** After changing any AppIntent `parameterSummary`, clean the Xcode build folder (**Product → Clean Build Folder**), reinstall Pocket Financer on your iOS 27+ iPhone, and open the app once so Shortcuts re-indexes every parameter exposed under `(⌄)`.
-3. **Create the 3 template shortcuts in Apple Shortcuts (iOS 27+):** For each template, tap **`+`** to create a new shortcut (dismiss *"Describe a Shortcut"* if shown), add the inline trigger from the **`Automation`** category, keep **`Automation` ON** and **`Notify` OFF**, expand **`(⌄)`** on the Pocket Financer action to map fields and toggle **`Show When Run` OFF**, then tap the **Share** button in the bottom toolbar → **Copy iCloud Link**:
-   - **Template 1 — `Pocket Financer · Apple Pay`:** **`Automation` → `Apps` → `Wallet`** (*"When I tap a Wallet Card or Pass"*) → **Apps → Pocket Financer → Import Wallet Transaction** → map `Amount` → `Shortcut Input → Amount`, `Counterparty / Merchant` → `Shortcut Input → Merchant`, `Card or Pass` → `Shortcut Input → Card or Pass`, leave `Currency` empty, toggle **`Show When Run` OFF**.
-   - **Template 2 — `Pocket Financer · App Notifications`:** **`Automation` → `Apps` → `Notification`** (leave app filter generic/empty so recipients pick their own financial apps) → **Apps → Pocket Financer → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Notification Body`, `Notification Title` → `Shortcut Input → Title`, `Notification Subtitle` → `Shortcut Input → Subtitle`, `Source Application` → `Shortcut Input → App Name`, leave `Sender` and `Received At` empty, toggle **`Show When Run` OFF**.
-   - **Template 3 — `Pocket Financer · Bank SMS`:** **`Automation` → `Communication` → `Message`** (leave Sender empty; set `Message Contains` to a default keyword such as `debited` or an Import Question) → **Apps → Pocket Financer → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Content`, leave `Notification Title`, `Notification Subtitle`, `Sender`, `Received At`, and `Source Application` empty, toggle **`Show When Run` OFF**.
-4. Paste the `https://www.icloud.com/shortcuts/<id>` URLs into `ShortcutTemplateLinks` in [PocketFinancer/Shared/ShortcutTemplates.swift](../PocketFinancer/Shared/ShortcutTemplates.swift):
+1. **Verify the production bundle ID:** Local `Config/Signing.local.xcconfig` overrides `PRODUCT_BUNDLE_IDENTIFIER` (for example with a `.dev` suffix for local Xcode testing). Production iCloud links **must** be exported from a build using **`com.stillcent`** (defined in [Config/App.xcconfig](../Config/App.xcconfig)); otherwise published links will not resolve the App Store or TestFlight build.
+2. **Clean install & re-index parameters:** After changing any AppIntent `parameterSummary`, clean the Xcode build folder (**Product → Clean Build Folder**), reinstall StillCent on your iOS 27+ iPhone, and open the app once so Shortcuts re-indexes every parameter exposed under `(⌄)`.
+3. **Create the 3 template shortcuts in Apple Shortcuts (iOS 27+):** For each template, tap **`+`** to create a new shortcut (dismiss *"Describe a Shortcut"* if shown), add the inline trigger from the **`Automation`** category, keep **`Automation` ON** and **`Notify` OFF**, expand **`(⌄)`** on the StillCent action to map fields and toggle **`Show When Run` OFF**, then tap the **Share** button in the bottom toolbar → **Copy iCloud Link**:
+   - **Template 1 — `StillCent · Apple Pay`:** **`Automation` → `Apps` → `Wallet`** (*"When I tap a Wallet Card or Pass"*) → **Apps → StillCent → Import Wallet Transaction** → map `Amount` → `Shortcut Input → Amount`, `Counterparty / Merchant` → `Shortcut Input → Merchant`, `Card or Pass` → `Shortcut Input → Card or Pass`, leave `Currency` empty, toggle **`Show When Run` OFF**.
+   - **Template 2 — `StillCent · App Notifications`:** **`Automation` → `Apps` → `Notification`** (leave app filter generic/empty so recipients pick their own financial apps) → **Apps → StillCent → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Notification Body`, `Notification Title` → `Shortcut Input → Title`, `Notification Subtitle` → `Shortcut Input → Subtitle`, `Source Application` → `Shortcut Input → App Name`, leave `Sender` and `Received At` empty, toggle **`Show When Run` OFF**.
+   - **Template 3 — `StillCent · Bank SMS`:** **`Automation` → `Communication` → `Message`** (leave Sender empty; set `Message Contains` to a default keyword such as `debited` or an Import Question) → **Apps → StillCent → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Content`, leave `Notification Title`, `Notification Subtitle`, `Sender`, `Received At`, and `Source Application` empty, toggle **`Show When Run` OFF**.
+4. Paste the `https://www.icloud.com/shortcuts/<id>` URLs into `ShortcutTemplateLinks` in [StillCent/Shared/ShortcutTemplates.swift](../StillCent/Shared/ShortcutTemplates.swift):
    - `applePayURLString`
    - `appNotificationsURLString`
    - `bankSMSINRURLString`, `bankSMSRsURLString`, `bankSMSRupeeURLString`

@@ -1,0 +1,130 @@
+{
+  "contract": "stillcent.contract-release-manifest/1",
+  "release_id": "stillcent.alert-pipeline/2",
+  "duplicate_window_ms": 300000,
+  "routing_policy": {
+    "policy_contract": "stillcent.persistence-policy/2",
+    "processing_config_contract": "stillcent.alert-pipeline/2",
+    "review_contract": "stillcent.review-case/2",
+    "processing_result_contract": "stillcent.processing-result/3",
+    "complete_posted": "transactions",
+    "exception": "review",
+    "duplicate": "review",
+    "valid_none": "tombstoned_none",
+    "prefilter_excluded": "tombstoned_excluded",
+    "transaction_write": "atomic_with_operation_settlement",
+    "retry": "new_operation_with_parent_operation_id"
+  },
+  "runtime_policy": {
+    "generation_mode": "DIRECT_NON_THINKING",
+    "decoding": "greedy",
+    "answer_token_limit": 512,
+    "raw_output_utf8_byte_limit": 16384,
+    "parser_deadline_ms": 0,
+    "claim_lease_ms": 120000,
+    "claim_heartbeat_ms": 15000,
+    "automatic_retry_limit": 3
+  },
+  "artifacts": [
+    {
+      "path": "grammars/sms-extractor.gbnf",
+      "contract": "stillcent.extractor-grammar/2",
+      "sha256": "ea57b32f71d75bd5ae0def1f6b5d71532a93c5614cc780dacbbf90f93de3181d"
+    },
+    {
+      "path": "profiles/account-resolution.json",
+      "contract": "stillcent.account-resolution-profile/2",
+      "sha256": "99a4638f81819e0c63d13586385bf2a09b61196d2cb78346c88a073c9c5a19ef"
+    },
+    {
+      "path": "profiles/app-catalog.json",
+      "contract": "stillcent.app-catalog/1",
+      "sha256": "21d83e140970e75da8be3014b2d52e523937a580861aa519e7d71d0f55dc6c5f"
+    },
+    {
+      "path": "profiles/core-en.json",
+      "contract": "stillcent.analyzer-profile/1",
+      "sha256": "7c9b09477bf9941e56b71b24324af0424e7420064e516cfafb8fd4297bdf909b"
+    },
+    {
+      "path": "profiles/currency.json",
+      "contract": "stillcent.supported-currencies/1",
+      "sha256": "a0ba5f8f5ec7cd441fb569f39bd627180aa7311611350e39d1dadfaa1e54757a"
+    },
+    {
+      "path": "profiles/extractor-validation.json",
+      "contract": "stillcent.extractor-validation-profile/1",
+      "sha256": "4ae6e35fdf91091a49e6f4a86216b11a4d093f991738f04601b8c3355aa94a26"
+    },
+    {
+      "path": "profiles/india.json",
+      "contract": "stillcent.analyzer-profile/1",
+      "sha256": "82cb2cd5f9f77035679bf3dbae94d47fd918b1adc656621d1de6c53829c62309"
+    },
+    {
+      "path": "profiles/persistence-policy.json",
+      "contract": "stillcent.persistence-policy/2",
+      "sha256": "ce945014ff863f1a92089e00be1292959fc25afe471695c801f6e4907d66389f"
+    },
+    {
+      "path": "profiles/reason-codes.json",
+      "contract": "stillcent.reason-code-registry/1",
+      "sha256": "ca08cc72b263d65408d65c69769e278f833a35b7d81f05af701151de6ae50146"
+    },
+    {
+      "path": "prompts/apple-fm-sms-extractor.txt",
+      "contract": "stillcent.apple-fm-extractor-prompt/2",
+      "sha256": "1eac9a6a1aec5a28515da1d1026645680fd94c85610df171e5eed73317b2e41d"
+    },
+    {
+      "path": "prompts/sms-extractor.txt",
+      "contract": "stillcent.extractor-prompt/2",
+      "sha256": "7f80e3acbc50a0b6fb09dd0f58c56cae801859cd39ac20b25679ad0362b58b43"
+    },
+    {
+      "path": "schemas/apple-fm-flat.schema.json",
+      "contract": "stillcent.apple-fm-flat/2",
+      "sha256": "37905066cdc3486ae914832cb848e10548d688228959f919290eb2b8f45db567"
+    },
+    {
+      "path": "schemas/processing-config.schema.json",
+      "contract": "stillcent.processing-config/1",
+      "sha256": "93dcdd05547e904b6b955cc321c1c81ad6d810747c50084eb7fb6ee543dae97e"
+    },
+    {
+      "path": "schemas/processing-result.schema.json",
+      "contract": "stillcent.processing-result/3",
+      "sha256": "1a38eab921fd57099c8c521f18d433e82c8ee2d772d182c5b216b2d9df508603"
+    },
+    {
+      "path": "schemas/processing-trace.schema.json",
+      "contract": "stillcent.processing-trace/3",
+      "sha256": "3ca5c1b06be2996b81048b2d881494b7a7b6b73943e28f7b899ce70c5580af43"
+    },
+    {
+      "path": "schemas/review-case.schema.json",
+      "contract": "stillcent.review-case/2",
+      "sha256": "555374f90fcf967426fc6868a554a68f1040544a40043f6a37d1fd79b51f1e0e"
+    },
+    {
+      "path": "schemas/sms-analysis.schema.json",
+      "contract": "stillcent.alert-analysis/3",
+      "sha256": "def03a158da8116085471ac3c942f14f73f95f76fdac05cf8eef0427bb258ce9"
+    },
+    {
+      "path": "schemas/sms-extractor-input.schema.json",
+      "contract": "stillcent.alert-extractor-input/2",
+      "sha256": "dac705a88e0fa8e45fbca31f7a5021ad83dc863a506b8573ffd3d44867d7f9e1"
+    },
+    {
+      "path": "schemas/sms-extractor.schema.json",
+      "contract": "stillcent.alert-extractor/2",
+      "sha256": "852d8dfa24db9c843b54c76813423853b51d78b46c86ad10376e43afbfd29f7d"
+    },
+    {
+      "path": "schemas/user-feedback.schema.json",
+      "contract": "stillcent.user-feedback/3",
+      "sha256": "547e152ddd57323be845f716d4cb8f3520c9a23fc2c12e89dd733b312cdf300b"
+    }
+  ]
+}

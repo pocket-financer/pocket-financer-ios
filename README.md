@@ -1,12 +1,14 @@
-# Pocket Financer — iOS
+# StillCent — iOS
 
-[![CI](https://img.shields.io/github/actions/workflow/status/pocket-financer/pocket-financer-ios/ci.yml?branch=main&style=flat-square&logo=github)](https://github.com/pocket-financer/pocket-financer-ios/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/stillcent/stillcent-ios/ci.yml?branch=main&style=flat-square&logo=github)](https://github.com/stillcent/stillcent-ios/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Platform-iOS_26%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![Language](https://img.shields.io/badge/Language-Swift_6-F05138?style=flat-square&logo=swift&logoColor=white)](https://www.swift.org/)
 [![UI](https://img.shields.io/badge/UI-SwiftUI-0D96F6?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
 [![Intelligence](https://img.shields.io/badge/AI-Apple_Foundation_Models-34C759?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/documentation/foundationmodels)
 
-Pocket Financer is a local-first personal finance tracker for iPhone. A user-created Shortcuts automation hands incoming financial alerts to `Import Transaction Alert`, which durably stores them in protected SwiftData, filters unambiguous non-financial alerts, extracts structured transaction fields on device with Apple Foundation Models, validates every Unicode-scalar span deterministically, and automatically saves verified transactions or retains exceptions for Review.
+**StillCent — On-device money tracking. No logging. No cloud. Every cent.**
+
+StillCent is a local-first personal finance tracker for iPhone. A user-created Shortcuts automation hands incoming financial alerts to `Import Transaction Alert`, which durably stores them in protected SwiftData, filters unambiguous non-financial alerts, extracts structured transaction fields on device with Apple Foundation Models, validates every Unicode-scalar span deterministically, and automatically saves verified transactions or retains exceptions for Review.
 
 Alerts, prompts, model outputs, and transactions never leave the device. There is no server backend, analytics SDK, ad SDK, cloud sync, networking client, or third-party Swift package dependency.
 
@@ -19,12 +21,12 @@ Alerts, prompts, model outputs, and transactions never leave the device. There i
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/onboarding-light.jpg" alt="Onboarding Paper Light" width="210"/> | <img src="docs/screenshots/home-light.jpg" alt="Home Cash-Flow Heatmap Paper Light" width="210"/> | <img src="docs/screenshots/home-dark.jpg" alt="Home Cash-Flow Heatmap Carbon Dark" width="210"/> | <img src="docs/screenshots/diagnostics-dark.jpg" alt="Settings and Local Inbox Diagnostics Carbon Dark" width="210"/> |
 
-## Consolidated SMS pipeline (`pocketfinancer.sms-pipeline/1`)
+## Consolidated SMS pipeline (`stillcent.sms-pipeline/1`)
 
 1. **Admit before inference (`AlertIngestionService` + `ImportTransactionAlertIntent`):** Saves an immutable `InboxAlert` inside `NSFileProtectionCompleteUntilFirstUserAuthentication` storage (excluded from backups) and links sender-independent identical bodies arriving within 15 seconds.
 2. **Prefilter (`SmsPrefilter`):** Runs `sms-prefilter/1` against only the immutable SMS body before model work. Empty texts, digit-less messages, gaming promos, OTP codes, collect/mandate requests, telecom notices, brokerage EOD reports, and texts with no financial cues become body-free `tombstoned_excluded` records (`rawBody = ""`).
-3. **Advisory analysis (`StructuralSmsAnalyzer`):** Records deterministic clause boundaries, currency amounts, cues, and candidate spans (`pocketfinancer.sms-analysis/2`) as untrusted advice for the extractor input (`pocketfinancer.sms-extractor-input/1`).
-4. **On-device extraction (`FoundationSmsExtractor`):** Invokes `SystemLanguageModel.default` with `prompts/apple-fm-sms-extractor.txt` and an 18-field `@Generable` flat schema (`schemas/apple-fm-flat.schema.json`), projecting deterministically into canonical `pocketfinancer.sms-extractor/1` JSON.
+3. **Advisory analysis (`StructuralSmsAnalyzer`):** Records deterministic clause boundaries, currency amounts, cues, and candidate spans (`stillcent.sms-analysis/2`) as untrusted advice for the extractor input (`stillcent.sms-extractor-input/1`).
+4. **On-device extraction (`FoundationSmsExtractor`):** Invokes `SystemLanguageModel.default` with `prompts/apple-fm-sms-extractor.txt` and an 18-field `@Generable` flat schema (`schemas/apple-fm-flat.schema.json`), projecting deterministically into canonical `stillcent.sms-extractor/1` JSON.
 5. **Host validation (`SmsExtractorValidator`):** Enforces a single JSON object (rejecting duplicate keys, floats, and trailing content), Unicode-scalar bounds and exact text equality, exact `Int64` minor units, ISO-4217 currency markers, grounded debit/credit cues, normalized masked account or VPA reference, and normalized counterparty.
 6. **Account resolution, 5-minute duplicate window, and settlement (`SmsProcessingCoordinator` + `SmsProcessingStore`):**
    - `none` settles into a body-free `tombstoned_none` record with zero retained SMS text.
@@ -58,13 +60,13 @@ scripts/build.sh
 scripts/test.sh
 ```
 
-Synced canonical contracts, schemas, prompt, profiles, and golden test vectors live under `PocketFinancer/Resources/SmsProcessing/` (17 iOS assets + `release-manifest.json`) and `PocketFinancerTests/Fixtures/prefilter-vectors.json` (54 golden vectors). They are generated from [`pocket-financer-intelligence`](https://github.com/pocket-financer/pocket-financer-intelligence) via:
+Synced canonical contracts, schemas, prompt, profiles, and golden test vectors live under `StillCent/Resources/SmsProcessing/` (17 iOS assets + `release-manifest.json`) and `StillCentTests/Fixtures/prefilter-vectors.json` (54 golden vectors). They are generated from [`stillcent-intelligence`](https://github.com/stillcent/stillcent-intelligence) via:
 
 ```sh
-python ../pocket-financer-intelligence/scripts/sync_native_assets.py --check --target ios
+python ../stillcent-intelligence/scripts/sync_native_assets.py --check --target ios
 ```
 
-Do not copy runtime code from [`pocket-financer-android`](https://github.com/pocket-financer/pocket-financer-android) or commit real personal SMS messages into this repository.
+Do not copy runtime code from [`stillcent-android`](https://github.com/stillcent/stillcent-android) or commit real personal SMS messages into this repository.
 
 ## Documentation
 

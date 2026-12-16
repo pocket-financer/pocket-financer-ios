@@ -1,13 +1,13 @@
-PRODUCT_BUNDLE_IDENTIFIER = com.manisharadwad.pocketfinancer
-PRODUCT_NAME = PocketFinancerWidgets
-PRODUCT_MODULE_NAME = PocketFinancerWidgets
+PRODUCT_BUNDLE_IDENTIFIER = com.stillcent
+PRODUCT_NAME = StillCentWidgets
+PRODUCT_MODULE_NAME = StillCentWidgets
 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
 
 APPLICATION_EXTENSION_API_ONLY = YES
 CODE_SIGN_STYLE = Automatic
 GENERATE_INFOPLIST_FILE = YES
-INFOPLIST_FILE = PocketFinancerWidgets/Info.plist
-INFOPLIST_KEY_CFBundleDisplayName = Pocket Financer
+INFOPLIST_FILE = StillCentWidgets/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = StillCent
 SKIP_INSTALL = YES
 
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks

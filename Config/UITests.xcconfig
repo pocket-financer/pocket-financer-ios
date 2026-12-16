@@ -1,6 +1,6 @@
-PRODUCT_BUNDLE_IDENTIFIER = com.manisharadwad.pocketfinancer.uitests
-PRODUCT_NAME = PocketFinancerUITests
+PRODUCT_BUNDLE_IDENTIFIER = com.stillcent.uitests
+PRODUCT_NAME = StillCentUITests
 
 CODE_SIGN_STYLE = Automatic
 GENERATE_INFOPLIST_FILE = YES
-TEST_TARGET_NAME = PocketFinancer
+TEST_TARGET_NAME = StillCent

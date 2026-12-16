@@ -1,19 +1,19 @@
-# Pocket Financer iOS — Agent & Contributor Guide
+# StillCent iOS — Agent & Contributor Guide
 
-This file is the single source of truth for all coding agents and contributors working in `pocket-financer-ios`.
+This file is the single source of truth for all coding agents and contributors working in `stillcent-ios`.
 
 ## Repository boundaries
 
-- `pocket-financer-ios` owns the native iOS 26+ SwiftUI/SwiftData app, App Intents admission, Apple Foundation Models extractor transport, unit tests (`PocketFinancerTests`), and UI smoke tests (`PocketFinancerUITests`).
-- [`pocket-financer-intelligence`](https://github.com/pocket-financer/pocket-financer-intelligence) is the canonical owner of shared SMS contracts, schemas, prompts, profiles, and golden vectors (`configs/sms_processing/`). Never hand-edit synced files under `PocketFinancer/Resources/SmsProcessing/` or `PocketFinancerTests/Fixtures/prefilter-vectors.json` without updating the canonical source and running `sync_native_assets.py --target ios`.
-- [`pocket-financer-android`](https://github.com/pocket-financer/pocket-financer-android) implements the same `pocketfinancer.sms-pipeline/1` contract natively on Android; share contracts and synthetic fixtures only, never UI or runtime code.
+- `stillcent-ios` owns the native iOS 26+ SwiftUI/SwiftData app, App Intents admission, Apple Foundation Models extractor transport, unit tests (`StillCentTests`), and UI smoke tests (`StillCentUITests`).
+- [`stillcent-intelligence`](https://github.com/stillcent/stillcent-intelligence) is the canonical owner of shared SMS contracts, schemas, prompts, profiles, and golden vectors (`configs/sms_processing/`). Never hand-edit synced files under `StillCent/Resources/SmsProcessing/` or `StillCentTests/Fixtures/prefilter-vectors.json` without updating the canonical source and running `sync_native_assets.py --target ios`.
+- [`stillcent-android`](https://github.com/stillcent/stillcent-android) implements the same `stillcent.sms-pipeline/1` contract natively on Android; share contracts and synthetic fixtures only, never UI or runtime code.
 
 ## Product & pipeline invariants
 
-- **Local-only runtime:** Zero remote inference, networking clients, CloudKit, analytics, ads, or third-party Swift packages. CI enforces the absence of `CloudKit`, `Network`, `URLSession`, and remote SPM references in `PocketFinancer/` and `project.pbxproj`.
+- **Local-only runtime:** Zero remote inference, networking clients, CloudKit, analytics, ads, or third-party Swift packages. CI enforces the absence of `CloudKit`, `Network`, `URLSession`, and remote SPM references in `StillCent/` and `project.pbxproj`.
 - **Sensitive evidence handling:** Persist accepted alerts into protected SwiftData (`NSFileProtectionCompleteUntilFirstUserAuthentication`, excluded from backups) before model work. Never log raw alert bodies, senders, account labels, prompts, or extracted transactions.
 - **Fail-open prefilter before inference:** `SmsPrefilter` (`sms-prefilter/1`) inspects only the immutable SMS body and settles unambiguous non-financial alerts into body-free `tombstoned_excluded` records (`rawBody = ""`).
-- **Untrusted model output:** `FoundationSmsExtractor` runs Apple Foundation Models (`SystemLanguageModel.default`) with the 18-field guided flat schema (`schemas/apple-fm-flat.schema.json`) and `prompts/apple-fm-sms-extractor.txt`, projecting deterministically into `pocketfinancer.sms-extractor/1`. `SmsExtractorValidator` enforces a single JSON object (no duplicate keys, floats, or trailing data), Unicode-scalar spans, ISO-4217 currency markers, grounded debit/credit cues, exact `Int64` minor units, and normalized account/VPA and counterparty values.
+- **Untrusted model output:** `FoundationSmsExtractor` runs Apple Foundation Models (`SystemLanguageModel.default`) with the 18-field guided flat schema (`schemas/apple-fm-flat.schema.json`) and `prompts/apple-fm-sms-extractor.txt`, projecting deterministically into `stillcent.sms-extractor/1`. `SmsExtractorValidator` enforces a single JSON object (no duplicate keys, floats, or trailing data), Unicode-scalar spans, ISO-4217 currency markers, grounded debit/credit cues, exact `Int64` minor units, and normalized account/VPA and counterparty values.
 - **Host-owned receipt time:** Receipt time (`platform_received`) is always host-owned and read-only; never let the model or grounded Review alter it.
 - **Automatic save vs. Review vs. tombstones:**
   - Valid `posted` extractions that resolve to a unique confirmed `SmsAccountAlias` and clear the 5-minute (`300` seconds) duplicate window `(accountID, direction, minorUnits, currency)` automatically persist `Transaction`, `SmsTransactionRevision`, and `.persisted` operation state.
@@ -24,12 +24,12 @@ This file is the single source of truth for all coding agents and contributors w
 ## Engineering & style rules
 
 - **Toolchain:** iOS 26.0 minimum deployment target, Swift 6 strict concurrency (`SWIFT_STRICT_CONCURRENCY = complete`, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` on the app target), `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES`, zero third-party packages.
-- **Formatting (`.swift-format`):** `scripts/format.sh --lint` runs `xcrun swift-format lint --strict` across `PocketFinancer`, `PocketFinancerTests`, and `PocketFinancerUITests`. Always match:
+- **Formatting (`.swift-format`):** `scripts/format.sh --lint` runs `xcrun swift-format lint --strict` across `StillCent`, `StillCentTests`, and `StillCentUITests`. Always match:
   - 4-space indentation, Unix `LF` line endings, lines <= 120 characters, max 1 consecutive blank line.
   - Lexicographically sorted `import` declarations (explicitly import every module whose symbols or extensions are used).
   - One `enum` case and one variable declaration per line; group 5+ digit numeric literals (`300_000`); single-line property getters; no block comments (`/* */`); no semicolons; `for` loops instead of `.forEach`.
-- **Xcode synchronized groups:** `PocketFinancer`, `PocketFinancerTests`, and `PocketFinancerUITests` all use `PBXFileSystemSynchronizedRootGroup` in `PocketFinancer.xcodeproj/project.pbxproj`. Adding, renaming, or deleting Swift files inside those folders updates the targets automatically without manual `pbxproj` edits.
-- **Schema migrations:** Preserve all existing `@Model` definitions and `PocketFinancerSchemaV1`..`V7` history so `SchemaMigrationTests` passes across every consecutive version. Never invent missing historical audit fields during migration.
+- **Xcode synchronized groups:** `StillCent`, `StillCentTests`, and `StillCentUITests` all use `PBXFileSystemSynchronizedRootGroup` in `StillCent.xcodeproj/project.pbxproj`. Adding, renaming, or deleting Swift files inside those folders updates the targets automatically without manual `pbxproj` edits.
+- **Schema migrations:** Preserve all existing `@Model` definitions and `StillCentSchemaV1`..`V7` history so `SchemaMigrationTests` passes across every consecutive version. Never invent missing historical audit fields during migration.
 - **Synthetic data only:** Never commit real SMS bodies, phone numbers, account identifiers, signing credentials, local `.xcconfig` overrides, `xcuserdata`, `DerivedData`, or `.xcresult` bundles.
 
 ## Verification
@@ -40,7 +40,7 @@ Run before opening or updating a pull request (on macOS with Xcode 26+, or verif
 scripts/format.sh --lint
 scripts/build.sh
 scripts/test.sh
-python ../pocket-financer-intelligence/scripts/sync_native_assets.py --check --target ios
+python ../stillcent-intelligence/scripts/sync_native_assets.py --check --target ios
 ```
 
 For interactive or visual verification on macOS, agents can drive the iOS Simulator via `xcrun simctl` (`list devices available`, `boot`, `install`, `launch`, and `io booted screenshot` to inspect UI state) or deploy to a paired physical device via `xcrun devicectl`. Keep local device identifiers, screenshots, and simulator artifacts out of git.

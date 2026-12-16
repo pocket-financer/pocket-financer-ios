@@ -5,7 +5,7 @@ set -eu
 repository_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repository_root"
 
-derived_data_path=${DERIVED_DATA_PATH:-/tmp/PocketFinancerDerivedData}
+derived_data_path=${DERIVED_DATA_PATH:-/tmp/StillCentDerivedData}
 configuration=${CONFIGURATION:-Debug}
 xcodebuild_jobs=${XCODEBUILD_JOBS:-2}
 
@@ -17,8 +17,8 @@ case "$xcodebuild_jobs" in
 esac
 
 xcodebuild \
-    -project PocketFinancer.xcodeproj \
-    -scheme PocketFinancer \
+    -project StillCent.xcodeproj \
+    -scheme StillCent \
     -configuration "$configuration" \
     -destination "generic/platform=iOS Simulator" \
     -derivedDataPath "$derived_data_path" \

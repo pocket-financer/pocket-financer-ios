@@ -1,12 +1,12 @@
-PRODUCT_BUNDLE_IDENTIFIER = com.manisharadwad.pocketfinancer
-PRODUCT_NAME = Pocket Financer
-PRODUCT_MODULE_NAME = PocketFinancer
+PRODUCT_BUNDLE_IDENTIFIER = com.stillcent
+PRODUCT_NAME = StillCent
+PRODUCT_MODULE_NAME = StillCent
 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
 
 CODE_SIGN_STYLE = Automatic
 GENERATE_INFOPLIST_FILE = YES
-INFOPLIST_FILE = PocketFinancer/Info.plist
-INFOPLIST_KEY_CFBundleDisplayName = Pocket Financer
+INFOPLIST_FILE = StillCent/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = StillCent
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES
 INFOPLIST_KEY_UILaunchScreen_Generation = YES
