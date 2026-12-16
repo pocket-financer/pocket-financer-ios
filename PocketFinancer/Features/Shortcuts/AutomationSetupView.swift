@@ -93,8 +93,8 @@ struct AutomationSetupView: View {
                         .accessibilityIdentifier("automation-copy-sample-button")
 
                         Text(
-                            "Paste this synthetic alert into a test message or use + → Paste Alert on "
-                                + "Transactions to verify an automation end-to-end. "
+                            "Paste this synthetic alert into a test message to verify a Shortcuts "
+                                + "automation end-to-end. "
                                 + "Never place a real account alert in screenshots, issues, or source control."
                         )
                         .font(DirectionBFont.caption)

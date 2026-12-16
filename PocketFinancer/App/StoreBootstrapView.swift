@@ -52,7 +52,7 @@ struct StoreBootstrapView: View {
     ) async -> StoreBootstrapState {
         do {
             let database = try await openDatabase()
-            prepareForUITesting(database)
+            await prepareForUITesting(database)
             return .ready(database)
         } catch let failure as AppDatabaseStartupFailure {
             return .unavailable(failure)
@@ -78,7 +78,7 @@ struct StoreBootstrapView: View {
         return try await AppDatabase.openShared()
     }
 
-    private static func prepareForUITesting(_ database: AppDatabase) {
+    private static func prepareForUITesting(_ database: AppDatabase) async {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
             guard arguments.contains("--ui-testing-reset") else { return }
@@ -93,12 +93,40 @@ struct StoreBootstrapView: View {
             if arguments.contains("--ui-testing-seed-pending-alert") {
                 let service = AlertIngestionService(context: database.container.mainContext)
                 _ = try? service.enqueue(
-                    body: "HDFC Bank: Rs.500.00 debited from a/c XXXXXX0000 on 05-08-2026 at Demo Store.",
+                    body: ManualAlertImportView.sample,
                     sender: "SYNTH-BANK",
                     receivedAt: .now,
                     sourceApplication: "Messages",
                     origin: .shortcut
                 )
+            }
+            if arguments.contains("--ui-testing-seed-review-alert")
+                || arguments.contains("--ui-testing-seed-two-review-alerts")
+            {
+                let hadConfirmedCurrency = PrimaryCurrencySettings.confirmedCode != nil
+                if !hadConfirmedCurrency {
+                    PrimaryCurrencySettings.confirm("INR")
+                }
+                let service = AlertIngestionService(context: database.container.mainContext)
+                if arguments.contains("--ui-testing-seed-two-review-alerts") {
+                    _ = try? await service.ingest(
+                        body: "ICICI Bank: Rs.250.00 debited from card XX4321 on 06-08-2026 at Coffee House.",
+                        sender: "AX-ICICIB",
+                        receivedAt: .now.addingTimeInterval(-60),
+                        sourceApplication: "Messages",
+                        origin: .shortcut
+                    )
+                }
+                _ = try? await service.ingest(
+                    body: ManualAlertImportView.sample,
+                    sender: "AX-HDFCBK",
+                    receivedAt: .now,
+                    sourceApplication: "Messages",
+                    origin: .shortcut
+                )
+                if !hadConfirmedCurrency {
+                    PrimaryCurrencySettings.reset()
+                }
             }
         #endif
     }

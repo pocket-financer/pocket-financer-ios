@@ -3070,9 +3070,9 @@ actor SmsProcessingStore {
     ) throws -> UUID {
         let normalizedCurrency = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let trimmedCounterparty = counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedMerchant = trimmedCounterparty.isEmpty ? "Manual Entry" : trimmedCounterparty
         guard amountMinorUnits > 0,
-            let scale = CurrencyFormatter.supportedScales[normalizedCurrency],
-            !trimmedCounterparty.isEmpty
+            let scale = CurrencyFormatter.supportedScales[normalizedCurrency]
         else { throw SmsProcessingStoreError.invalidCommand }
 
         let resolvedAccount: Account?
@@ -3089,9 +3089,14 @@ actor SmsProcessingStore {
             minorUnits: amountMinorUnits,
             currencyCode: normalizedCurrency
         )
-        let summaryBody =
-            "[Manual Entry]\n\(direction == .credit ? "Received" : "Paid") "
-            + "\(formattedAmount) · \(trimmedCounterparty)"
+        let summaryBody: String
+        if trimmedCounterparty.isEmpty {
+            summaryBody = "[Manual Entry]\n\(direction == .credit ? "Received" : "Paid") \(formattedAmount)"
+        } else {
+            summaryBody =
+                "[Manual Entry]\n\(direction == .credit ? "Received" : "Paid") "
+                + "\(formattedAmount) · \(trimmedCounterparty)"
+        }
         let alert = InboxAlert(
             sourceIdentity: "manual-\(UUID().uuidString.lowercased())",
             contentDigest: CanonicalJSON.sha256("\(summaryBody)|\(occurredAt.timeIntervalSince1970)"),
@@ -3110,7 +3115,7 @@ actor SmsProcessingStore {
         let transaction = Transaction(
             amountMinorUnits: amountMinorUnits,
             currencyCode: normalizedCurrency,
-            merchant: trimmedCounterparty,
+            merchant: resolvedMerchant,
             occurredAt: occurredAt,
             direction: direction,
             accountID: resolvedAccount?.id,
@@ -3138,7 +3143,7 @@ actor SmsProcessingStore {
                 currencyCode: normalizedCurrency,
                 currencyScale: scale,
                 direction: direction.rawValue,
-                merchant: trimmedCounterparty,
+                merchant: resolvedMerchant,
                 accountID: resolvedAccount?.id,
                 occurredAt: occurredAt,
                 provenance: "manual_entry",
