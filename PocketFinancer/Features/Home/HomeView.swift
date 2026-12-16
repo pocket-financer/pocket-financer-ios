@@ -347,7 +347,7 @@ struct HomeView: View {
                 selectedPrimaryCurrency = newValue
             }
             .sheet(isPresented: $showingManualImport) {
-                ManualAlertImportView(initialMode: .quickEntry)
+                ManualAlertImportView()
             }
             .sheet(item: $selectedStatementMonth) { monthKey in
                 MonthlyStatementSheet(

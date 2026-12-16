@@ -7,7 +7,7 @@ final class PocketFinancerUITests: XCTestCase {
 
     @MainActor
     func testOnboardingReachesDirectReviewProcessingDetailsAndConfirmation() throws {
-        let app = launchResetApp()
+        let app = launchResetApp(seedReviewAlert: true)
         completeOnboarding(in: app)
 
         let summaryCard = app.descendants(matching: .any)["monthly-summary"]
@@ -17,8 +17,6 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 10))
         transactionsTab.tap()
         XCTAssertTrue(waitForTransactionsScreen(in: app))
-
-        importSampleAlert(in: app)
 
         let reviewRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
@@ -62,13 +60,15 @@ final class PocketFinancerUITests: XCTestCase {
 
     @MainActor
     func testDirectReviewRejectRemovesAlertFromNeedsReview() throws {
-        let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        let app = launchResetApp(
+            completedOnboarding: true,
+            confirmedCurrency: "INR",
+            seedReviewAlert: true
+        )
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
         XCTAssertTrue(waitForTransactionsScreen(in: app))
-
-        importSampleAlert(in: app)
 
         let reviewRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
@@ -87,32 +87,32 @@ final class PocketFinancerUITests: XCTestCase {
 
     @MainActor
     func testAccountFilterMenuShowsPillFiltersTransactionsAndClears() throws {
-        let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        let app = launchResetApp(
+            completedOnboarding: true,
+            confirmedCurrency: "INR",
+            seedTwoReviewAlerts: true
+        )
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
         XCTAssertTrue(waitForTransactionsScreen(in: app))
 
-        // First account + transaction (default sample alert: HDFC a/c XXXXXX0000 at Demo Store)
-        importSampleAlert(in: app)
+        // First account + transaction (HDFC a/c XXXXXX0000 at Demo Store)
         confirmFirstNeedsReviewAlert(
             in: app,
             amountToken: "Rs.500.00",
             directionToken: "debited",
-            accountToken: "XXXXXX0000"
+            accountToken: "XXXXXX0000",
+            expectAllReviewRowsCleared: false
         )
 
         // Second account + transaction (ICICI card XX4321 at Coffee House)
-        importAlert(
-            in: app,
-            sender: "AX-ICICIB",
-            body: "ICICI Bank: Rs.250.00 debited from card XX4321 on 06-08-2026 at Coffee House."
-        )
         confirmFirstNeedsReviewAlert(
             in: app,
             amountToken: "Rs.250.00",
             directionToken: "debited",
-            accountToken: "XX4321"
+            accountToken: "XX4321",
+            expectAllReviewRowsCleared: true
         )
 
         // Tap the account filter pill for suffix 4321
@@ -367,57 +367,62 @@ final class PocketFinancerUITests: XCTestCase {
     }
 
     @MainActor
-    private func importSampleAlert(in app: XCUIApplication) {
-        importAlert(in: app, sender: nil, body: nil)
-    }
+    func testManualEntrySheetOpensDirectlyWithoutPasteAlertAndSavesTransaction() throws {
+        let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        let transactionsTab = app.tabBars.buttons["Transactions"]
+        XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
+        transactionsTab.tap()
+        XCTAssertTrue(waitForTransactionsScreen(in: app))
 
-    @MainActor
-    private func importAlert(in app: XCUIApplication, sender: String?, body: String?) {
         let importButton = app.buttons["import-alert-button"]
         XCTAssertTrue(waitForHittable(importButton, timeout: 10))
         importButton.tap()
 
-        let manualBody = app.textViews["manual-body"]
-        if !manualBody.waitForExistence(timeout: 10) {
-            XCTAssertTrue(waitForHittable(importButton, timeout: 5))
-            importButton.tap()
-            XCTAssertTrue(manualBody.waitForExistence(timeout: 10))
-        }
-        let manualSender = app.textFields["manual-sender"]
-        XCTAssertTrue(manualSender.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Manual Entry"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["manual-sheet-mode-paste_alert"].exists)
+        XCTAssertFalse(app.textViews["manual-body"].exists)
 
-        if let sender {
-            replaceText(in: manualSender, with: sender)
-        }
-        if let body {
-            replaceText(in: manualBody, with: body)
-        }
+        let accountLabel = app.staticTexts["ACCOUNT"]
+        let accountMenu = app.buttons["manual-quick-account"]
+        XCTAssertTrue(accountLabel.waitForExistence(timeout: 5))
+        XCTAssertTrue(accountMenu.waitForExistence(timeout: 5))
 
-        let submitButton = app.buttons["manual-import-submit"]
-        XCTAssertTrue(waitForHittable(submitButton, timeout: 10))
-        submitButton.tap()
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "manual-entry-sheet"
+        attachment.lifetime = .keepAlways
+        add(attachment)
 
-        let importAlert = app.alerts["Import result"]
-        XCTAssertTrue(importAlert.waitForExistence(timeout: 15))
-        importAlert.buttons["Done"].tap()
-        if !manualBody.waitForNonExistence(timeout: 8) {
-            if importAlert.exists && importAlert.buttons["Done"].exists {
-                importAlert.buttons["Done"].tap()
-            } else if app.navigationBars.buttons["Cancel"].exists {
-                app.navigationBars.buttons["Cancel"].tap()
-            }
-            XCTAssertTrue(manualBody.waitForNonExistence(timeout: 10))
-        }
-    }
+        XCTAssertLessThan(
+            abs(accountLabel.frame.midY - accountMenu.frame.midY),
+            12,
+            "ACCOUNT label and account menu should be vertically aligned on the same row"
+        )
+        XCTAssertLessThan(
+            accountMenu.frame.height,
+            44,
+            "Account menu label should stay on a single line"
+        )
 
-    @MainActor
-    private func replaceText(in element: XCUIElement, with text: String) {
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
-        if let current = element.value as? String, !current.isEmpty {
-            let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count)
-            element.typeText(deleteString)
-        }
-        element.typeText(text)
+        let counterpartyField = app.textFields["manual-quick-counterparty"]
+        XCTAssertTrue(waitForHittable(counterpartyField, timeout: 5))
+        counterpartyField.tap()
+        counterpartyField.typeText("Blue Bottle Coffee")
+
+        let amountField = app.textFields["manual-quick-amount"]
+        XCTAssertTrue(waitForHittable(amountField, timeout: 5))
+        amountField.tap()
+        amountField.typeText("320")
+
+        let saveButton = app.buttons["manual-quick-entry-submit"]
+        XCTAssertTrue(waitForHittable(saveButton, timeout: 5))
+        XCTAssertTrue(saveButton.isEnabled)
+        saveButton.tap()
+
+        XCTAssertTrue(app.navigationBars["Manual Entry"].waitForNonExistence(timeout: 10))
+        let savedRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "Blue Bottle Coffee")
+        ).firstMatch
+        XCTAssertTrue(savedRow.waitForExistence(timeout: 10))
     }
 
     @MainActor
@@ -425,7 +430,8 @@ final class PocketFinancerUITests: XCTestCase {
         in app: XCUIApplication,
         amountToken: String,
         directionToken: String,
-        accountToken: String
+        accountToken: String,
+        expectAllReviewRowsCleared: Bool = true
     ) {
         let reviewRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Needs review")
@@ -445,7 +451,9 @@ final class PocketFinancerUITests: XCTestCase {
         confirmButton.tap()
 
         XCTAssertTrue(waitForTransactionsScreen(in: app))
-        XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
+        if expectAllReviewRowsCleared {
+            XCTAssertTrue(reviewRow.waitForNonExistence(timeout: 5))
+        }
     }
 
     @MainActor
@@ -544,6 +552,8 @@ final class PocketFinancerUITests: XCTestCase {
         completedOnboarding: Bool = false,
         confirmedCurrency: String? = nil,
         seedPendingAlert: Bool = false,
+        seedReviewAlert: Bool = false,
+        seedTwoReviewAlerts: Bool = false,
         iosMajorVersionOverride: Int? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
@@ -555,6 +565,12 @@ final class PocketFinancerUITests: XCTestCase {
         ]
         if seedPendingAlert {
             app.launchArguments.append("--ui-testing-seed-pending-alert")
+        }
+        if seedReviewAlert {
+            app.launchArguments.append("--ui-testing-seed-review-alert")
+        }
+        if seedTwoReviewAlerts {
+            app.launchArguments.append("--ui-testing-seed-two-review-alerts")
         }
         if completedOnboarding {
             app.launchArguments += ["-onboarding.completed.v1", "YES"]
