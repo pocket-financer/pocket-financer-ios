@@ -8,7 +8,7 @@
   "force-tag-creation": true,
   "packages": {
     ".": {
-      "package-name": "pocket-financer-ios",
+      "package-name": "stillcent-ios",
       "extra-files": [
         {
           "type": "generic",

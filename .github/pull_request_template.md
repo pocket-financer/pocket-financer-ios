@@ -7,7 +7,7 @@ Describe the user-visible or architectural outcome and why this is the smallest 
 - [ ] `scripts/format.sh --lint`
 - [ ] `CONFIGURATION=Release scripts/build.sh`
 - [ ] `scripts/test.sh`
-- [ ] `python ../pocket-financer-intelligence/scripts/sync_native_assets.py --check --target ios` (when contract assets or prefilter vectors changed)
+- [ ] `python ../stillcent-intelligence/scripts/sync_native_assets.py --check --target ios` (when contract assets or prefilter vectors changed)
 - [ ] Tested on an iPhone simulator
 - [ ] Tested on a physical iPhone when Shortcuts, App Intents, Foundation Models, signing, or data protection changed (see `docs/device-validation.md`)
 

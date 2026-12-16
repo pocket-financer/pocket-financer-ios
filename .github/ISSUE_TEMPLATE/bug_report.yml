@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible Pocket Financer problem using synthetic data only.
+description: Report a reproducible StillCent problem using synthetic data only.
 title: "bug: "
 labels:
   - bug
@@ -7,13 +7,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve Pocket Financer. Never attach a real financial alert, phone number, account identifier, transaction screenshot, signing credential, exact model prompt/draft, or unredacted crash report.
+        Thanks for helping improve StillCent. Never attach a real financial alert, phone number, account identifier, transaction screenshot, signing credential, exact model prompt/draft, or unredacted crash report.
 
   - type: input
     id: app-version
     attributes:
       label: App version
-      description: Find this in Pocket Financer → Settings → About.
+      description: Find this in StillCent → Settings → About.
       placeholder: 0.1.0 (1)
     validations:
       required: true

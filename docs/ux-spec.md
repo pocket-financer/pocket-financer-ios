@@ -1,6 +1,6 @@
-# Pocket Financer — Rams Counterbalance UX & UI Design Specification
+# StillCent — Rams Counterbalance UX & UI Design Specification
 
-> **Canonical Cross-Platform Blueprint** for `pocket-financer-android` (Jetpack Compose) and `pocket-financer-ios` (SwiftUI).  
+> **Canonical Cross-Platform Blueprint** for `stillcent-android` (Jetpack Compose) and `stillcent-ios` (SwiftUI).  
 > **Interactive Behavioral Reference:** `docs/design/direction-b-ux-prototype.html` (open in browser or inspect directly — every screen, interaction, state transition, and visual proportion in the HTML prototype is the approved behavioral target).  
 > **Brand Mark SVG:** `docs/design/brand-b-rams-counterbalance.svg`
 
@@ -74,7 +74,7 @@ Retire Android's standalone `Insights` tab (`Screen.Insights` / `InsightsScreen`
 ### 4.1 Home Screen & Cash-Flow Heatmap
 
 1. **Header Bar:**
-   - Left: Rams Counterbalance brand mark (`24dp/pt`) + `Pocket Financer` + subtle mono eyebrow `ON-DEVICE · <PRIMARY_CURRENCY>`.
+   - Left: Rams Counterbalance brand mark (`24dp/pt`) + `StillCent` + subtle mono eyebrow `ON-DEVICE · <PRIMARY_CURRENCY>`.
    - Right:
      - **Android:** Compact `Sync` button (triggers 7-day recent SMS scan, or opens Live Engine Inspector if already running).
      - **iOS:** Compact `+ Alert` button (opens Manual Alert Import).
@@ -85,7 +85,7 @@ Retire Android's standalone `Insights` tab (`Screen.Insights` / `InsightsScreen`
    - **Top Header Row:**
      - Left: Context label — defaults to current month (e.g. `DEC 2026 · THIS MONTH`). When a day tile is selected, changes to `<DAY_HEADING>` (e.g. `SAT 29 NOV`) + inline `Reset` button.
      - Right: 3-way segmented control **`Out` | `In` | `Net`** (**default: `Out`**).
-     - Multi-currency rule: Pocket Financer never blends currencies without FX rates. If the user has transactions in `> 1` currency, display a compact currency selector pill (`INR ▾`) alongside the mode switch defaulting to primary currency.
+     - Multi-currency rule: StillCent never blends currencies without FX rates. If the user has transactions in `> 1` currency, display a compact currency selector pill (`INR ▾`) alongside the mode switch defaulting to primary currency.
    - **Hero Readout (Full Width Below Top Row):**
      - Large tabular mono headline amount matching the active mode (`Out` = outflow total, `In` = inflow total in green, `Net` = signed net).
      - Single-line breakdown beneath: mode label (`Outflow` / `Inflow` / `Net cash flow`) + inline `↑ <inflow>` (green, non-wrapping) + inline `↓ <outflow>` (vermilion, non-wrapping).
@@ -167,7 +167,7 @@ One reusable UI component powers **both** resolving `Needs Review` alerts **and*
 Replaces the previous Android redundancy where `TransactionsScreen` could render *both* a generic unsettled Room `"Processing"` card and `SmsPipelineActivityCard` for the exact same SMS, while `HomeScreen` duplicated full telemetry cards and sheets.
 
 1. **Single Root Sheet (`LiveEngineInspectorSheet`):**
-   - Lifted to the app root (`PocketFinancerRoot` on Android; `AppRootView` on iOS).
+   - Lifted to the app root (`StillCentRoot` on Android; `AppRootView` on iOS).
    - **Android:** Displays Source SMS, 4-stage pipeline (`1 · Deterministic Prefilter` → `2 · Local Prompt & Context` → `3 · Grounded Selection` → `4 · Encrypted Persistence` with `DONE / LIVE / WAIT` statuses), **Live Decoded Tokens** streaming terminal box (`tok/s` + real-time token delta from `llama.cpp`), and `Stop Active Sync`.
    - **iOS:** Displays forwarded alert text and honest Apple Foundation Models stage transitions (no fake token streaming).
 2. **Zero Duplicate Cards:**
@@ -189,7 +189,7 @@ Plain `Settings` title (no buzzword subtitles) grouped cleanly into 6 sections m
    - *iOS:* `Automation Setup` navigation link (OS-aware subtitle for iOS 26 vs. iOS 27+ and live connection state), `ShortcutsLink` / Open Shortcuts, and `Retry Saved Alerts`.
      - **Automation Setup & Onboarding (Page 4) — OS-Aware Flow:**
        - **Live Connection Banner (`ShortcutConnectionStatusBanner`):** Embedded in both Onboarding (compact) and **Settings → Automation Setup** (expanded), reactively reading `InboxAlert` (`origin == .shortcut`) to flip from `Waiting for first shortcut alert…` to `Connected · N of M channels active` with per-channel pills (`Apple Pay`, `Notifications` on iOS 27+, `Bank SMS`).
-       - **iOS 27+:** Shows 1-tap **Add to Shortcuts ↗** cards (when iCloud Shortcut template links are configured) with a 3-step post-import unlock checklist (toggle **`Automation` ON**, select cards/apps/keyword and keep **`Notify` OFF**, keep **`Show When Run` OFF** on the Pocket Financer action and allow running when locked / **Always Allow** if prompted) plus a collapsible iOS 27 inline manual setup disclosure (`Automation` category → `Wallet` / `Notification` / `Message`).
+       - **iOS 27+:** Shows 1-tap **Add to Shortcuts ↗** cards (when iCloud Shortcut template links are configured) with a 3-step post-import unlock checklist (toggle **`Automation` ON**, select cards/apps/keyword and keep **`Notify` OFF**, keep **`Show When Run` OFF** on the StillCent action and allow running when locked / **Always Allow** if prompted) plus a collapsible iOS 27 inline manual setup disclosure (`Automation` category → `Wallet` / `Notification` / `Message`).
        - **iOS 26:** Orders available channels first (**Apple Pay**, **Bank SMS**) with direct **Automation** tab manual steps (`Transaction` / `Message`, `Run Immediately`, `Show When Run` OFF), and renders an honest `REQUIRES iOS 27+` (`amber` on `amberSoft`) badge on **App Notifications** with no dead-end instructions.
        - **Synthetic Test Alert & Skippability:** `AutomationSetupView` includes a 1-tap `Copy Sample` action for end-to-end testing; Onboarding always allows skipping Shortcuts to Home where `+` Manual Entry / Paste Alert works immediately.
 3. **On-Device AI:**
@@ -214,7 +214,7 @@ Execute phase by phase, verifying builds and tests after every phase:
   - Android: Update `ui/theme/{Color,Theme,Type,AppTypography}.kt`, add `Auto / Light / Dark` appearance preference store, add Rams Counterbalance vector logo composable.
   - iOS: Add `Shared/Theme/` Rams Counterbalance token system (`Color`, `Typography`, `Surface` modifiers) + `Auto / Light / Dark` `@AppStorage` preference + Rams Counterbalance SwiftUI `Shape`/vector mark.
 - **Phase 2 — 3-Tab Shell & Root Deduplicated Live Engine Inspector**
-  - Android: Remove `Screen.Insights` from bottom tabs (`PocketFinancerRoot.kt`, `Screen.kt`), lift unified `LiveEngineInspectorSheet` to `PocketFinancerRoot`, deduplicate `processingOperations` against live telemetry in `TransactionsViewModel`/`TransactionsScreen`, and replace Home's stacked banners with the single compact active strip.
+  - Android: Remove `Screen.Insights` from bottom tabs (`StillCentRoot.kt`, `Screen.kt`), lift unified `LiveEngineInspectorSheet` to `StillCentRoot`, deduplicate `processingOperations` against live telemetry in `TransactionsViewModel`/`TransactionsScreen`, and replace Home's stacked banners with the single compact active strip.
   - iOS: Style `MainTabView` to the 3-tab bar with review badge, lift unified processing inspector sheet to `AppRootView`, and align Home's compact active strip + Transactions' single live row.
 - **Phase 3 — Home & Cash-Flow Heatmap + Monthly Statement Sheet**
   - Android & iOS: Build the shared-math Cash-Flow Heatmap (`Out | In | Net` defaulting to `Out`, P28/P58/P84 percentile bucketing, clean month-column breaks with vertical hairlines, tap-a-day coupling, tap-a-month Monthly Statement Sheet, and Jump-to-Day navigation into Transactions with disabled button state on empty days).

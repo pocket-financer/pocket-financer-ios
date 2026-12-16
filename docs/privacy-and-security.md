@@ -2,15 +2,15 @@
 
 ## Local-only data boundary
 
-Pocket Financer contains no remote inference client, network client, analytics SDK, ad SDK, CloudKit sync entitlement, or third-party Swift package dependency. CI enforces the absence of remote SPM packages and `CloudKit`, `Network`, and `URLSession` references in the app target (`PocketFinancer/`).
+StillCent contains no remote inference client, network client, analytics SDK, ad SDK, CloudKit sync entitlement, or third-party Swift package dependency. CI enforces the absence of remote SPM packages and `CloudKit`, `Network`, and `URLSession` references in the app target (`StillCent/`).
 
-On iOS 27+, optional 1-tap Shortcut template installation opens static `https://www.icloud.com/shortcuts/<id>` URLs via SwiftUI's OS URL handoff (`openURL` / `Link`) directly into Apple Shortcuts. Pocket Financer makes zero in-app network requests, imports no networking or CloudKit frameworks, and appends no user or device data to those URLs.
+On iOS 27+, optional 1-tap Shortcut template installation opens static `https://www.icloud.com/shortcuts/<id>` URLs via SwiftUI's OS URL handoff (`openURL` / `Link`) directly into Apple Shortcuts. StillCent makes zero in-app network requests, imports no networking or CloudKit frameworks, and appends no user or device data to those URLs.
 
-On-device inference runs exclusively through Apple's system language model (`SystemLanguageModel.default`). Automated unit tests use deterministic mock extractors and synthetic fixtures (`PocketFinancerTests/Fixtures/prefilter-vectors.json`).
+On-device inference runs exclusively through Apple's system language model (`SystemLanguageModel.default`). Automated unit tests use deterministic mock extractors and synthetic fixtures (`StillCentTests/Fixtures/prefilter-vectors.json`).
 
 ## Storage protection
 
-SwiftData files live inside an Application Support subdirectory (`PocketFinancer/PocketFinancer.store` plus `-wal`, `-shm`, and `.admission-lock` sidecars) configured by `SecureStoreFilePolicy`:
+SwiftData files live inside an Application Support subdirectory (`StillCent/StillCent.store` plus `-wal`, `-shm`, and `.admission-lock` sidecars) configured by `SecureStoreFilePolicy`:
 
 - `FileProtectionType.completeUntilFirstUserAuthentication` (`NSFileProtectionCompleteUntilFirstUserAuthentication`), allowing user-approved Shortcuts automations to save alerts while the device is locked after first unlock.
 - `isExcludedFromBackup = true` on the store directory and every sidecar file so financial alerts never enter iCloud or iTunes/Finder backups.
@@ -26,7 +26,7 @@ SwiftData files live inside an Application Support subdirectory (`PocketFinancer
 
 ## Fail-closed store recovery
 
-If the store fails file-protection verification, cannot be opened, or was created by an unrecognized or newer schema outside `PocketFinancerSchemaV1`..`V7`, Pocket Financer:
+If the store fails file-protection verification, cannot be opened, or was created by an unrecognized or newer schema outside `StillCentSchemaV1`..`V7`, StillCent:
 
 1. Leaves all existing store files untouched on disk.
 2. Pauses UI access and Shortcuts imports (`ImportTransactionAlertIntent` and `ImportWalletTransactionIntent` fail closed with `localStoreUnavailable`).
@@ -39,7 +39,7 @@ If the store fails file-protection verification, cannot be opened, or was create
 ## Privacy verification checklist
 
 - No log, error description, diagnostic string, or Shortcuts dialog interpolates alert bodies, senders, account references, or transactions.
-- No network, cloud, or third-party runtime dependency exists in `PocketFinancer/` or `PocketFinancer.xcodeproj`.
+- No network, cloud, or third-party runtime dependency exists in `StillCent/` or `StillCent.xcodeproj`.
 - Both tombstone paths (`tombstoned_excluded`, `tombstoned_none`) clear `InboxAlert.rawBody` and redact stored analysis/request text.
 - No real personal SMS, phone numbers, account identifiers, or signing credentials appear in source, tests, fixtures, docs, logs, or CI artifacts.
 

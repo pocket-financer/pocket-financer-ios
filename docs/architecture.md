@@ -2,13 +2,13 @@
 
 ## System boundary and authority
 
-Pocket Financer cannot read the iOS Messages database. User-created Shortcuts automations pass incoming alerts through two App Intents: `Import Transaction Alert` (`ImportTransactionAlertIntent`, accepting `body`, `title`, `subtitle` / `Notification Subtitle` on iOS 27+, `sender`, `receivedAt`, and `sourceApplication`) and `Import Wallet Transaction` (`ImportWalletTransactionIntent`, deterministic zero-AI intake for Apple Pay `Transaction` triggers). Both intents durably write an immutable `InboxAlert` into protected SwiftData storage and return promptly without waiting for inference. Manual local import (`ManualAlertImportView`) uses the same durable admission boundary.
+StillCent cannot read the iOS Messages database. User-created Shortcuts automations pass incoming alerts through two App Intents: `Import Transaction Alert` (`ImportTransactionAlertIntent`, accepting `body`, `title`, `subtitle` / `Notification Subtitle` on iOS 27+, `sender`, `receivedAt`, and `sourceApplication`) and `Import Wallet Transaction` (`ImportWalletTransactionIntent`, deterministic zero-AI intake for Apple Pay `Transaction` triggers). Both intents durably write an immutable `InboxAlert` into protected SwiftData storage and return promptly without waiting for inference. Manual local import (`ManualAlertImportView`) uses the same durable admission boundary.
 
-Foreground processing executes the single canonical SMS pipeline contract (`pocketfinancer.sms-pipeline/1`) synced from [`pocket-financer-intelligence`](https://github.com/pocket-financer/pocket-financer-intelligence):
+Foreground processing executes the single canonical SMS pipeline contract (`stillcent.sms-pipeline/1`) synced from [`stillcent-intelligence`](https://github.com/stillcent/stillcent-intelligence):
 
 1. `SmsPrefilter` (`sms-prefilter/1`) evaluates only the immutable SMS body before model invocation and settles unambiguous non-financial messages into body-free `tombstoned_excluded` records (`rawBody = ""`).
-2. `StructuralSmsAnalyzer` (`pocketfinancer.sms-analysis/2`) attaches deterministic clause boundaries, currency amounts, cues, and candidate spans as untrusted advisory evidence (`pocketfinancer.sms-extractor-input/1`). Advisory rules never act as an allowlist or semantic override.
-3. `FoundationSmsExtractor` runs Apple Foundation Models (`SystemLanguageModel.default`) serialized by `FoundationModelExecutionGate` using `prompts/apple-fm-sms-extractor.txt` and the 18-field `@Generable` guided flat schema (`schemas/apple-fm-flat.schema.json`), then deterministically projects the output into canonical `pocketfinancer.sms-extractor/1` JSON.
+2. `StructuralSmsAnalyzer` (`stillcent.sms-analysis/2`) attaches deterministic clause boundaries, currency amounts, cues, and candidate spans as untrusted advisory evidence (`stillcent.sms-extractor-input/1`). Advisory rules never act as an allowlist or semantic override.
+3. `FoundationSmsExtractor` runs Apple Foundation Models (`SystemLanguageModel.default`) serialized by `FoundationModelExecutionGate` using `prompts/apple-fm-sms-extractor.txt` and the 18-field `@Generable` guided flat schema (`schemas/apple-fm-flat.schema.json`), then deterministically projects the output into canonical `stillcent.sms-extractor/1` JSON.
 4. `SmsExtractorValidator` treats every model response as untrusted and enforces a single JSON document (rejecting duplicate keys, floating-point numbers, and trailing content), exact verbatim source evidence text (and exact Unicode-scalar coordinates when strict span coordinate checking is enabled in Settings, default off), exact `Int64` minor units, ISO-4217 currency markers, grounded debit/credit cues, normalized masked account or VPA references, and normalized counterparties.
 5. `SmsProcessingCoordinator` and `SmsProcessingStore` run `GroundedAccountResolver`, check the 5-minute (`300` seconds) duplicate window, record the gate decision, and settle atomically.
 
@@ -35,18 +35,18 @@ flowchart LR
 
 | Layer | Directory | Core responsibilities |
 | --- | --- | --- |
-| App | `PocketFinancer/App/` | `PocketFinancerApp`, `StoreBootstrapView` fail-closed loading/recovery, `AppRootView`, `PrivacyShieldView`, `PendingAlertDrainPolicy` |
-| Data | `PocketFinancer/Data/` | Versioned SwiftData schemas (`PocketFinancerSchemaV1`..`V7`), `AppDatabase`, `SecureStoreFilePolicy`, `SmsProcessingStore` (leases, fencing, trace/feedback hash chains, atomic settlement, projections), domain models |
-| Domain | `PocketFinancer/Domain/` | `AlertSourceIdentity` (source channel resolution and canonical `[<App>]\n<Title>\n<Subtitle>\n<Body>` formatting), `AlertProcessingDiagnostics` code presentation |
-| Services | `PocketFinancer/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
-| Intents | `PocketFinancer/Intents/` | Background-safe `ImportTransactionAlertIntent` (including optional `subtitle` for iOS 27+ App Notifications) and `ImportWalletTransactionIntent` (deterministic Apple Pay intake) durable inbox admission |
-| Features | `PocketFinancer/Features/` | SwiftUI `Onboarding`, `Shortcuts` (`AutomationSetupView`, `ShortcutSetupComponents`), `Home` (`CashFlowHeatmapEngine`, `CashFlowHeatmapCard`, `MonthlyStatementSheet`), `Transactions` (`TransactionsView`, `TimelineLedgerEngine`, `ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `UnifiedGroundedEditorSheet`, `VerifiedLedgerReceiptSheet`), and `Settings` |
-| Shared | `PocketFinancer/Shared/` | `ShortcutTemplates` (`ShortcutTemplateLinks`, `ShortcutPlatformCapabilities`, `ShortcutTemplate`, `ShortcutConnectionSnapshot`), `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `LiveEngineInspectorSheet`, `Theme/` (`DirectionBColors`, `DirectionBTypography`, `DirectionBSurfaceModifiers`, `AppearanceSettings`, `RamsCounterbalanceMark`, `LiveEngineCoordinator`, `DirectionBTabBar`) |
-| Contract assets | `PocketFinancer/Resources/SmsProcessing/` | `release-manifest.json` + 17 SHA-256-verified iOS schemas, profiles, and Apple FM prompt |
+| App | `StillCent/App/` | `StillCentApp`, `StoreBootstrapView` fail-closed loading/recovery, `AppRootView`, `PrivacyShieldView`, `PendingAlertDrainPolicy` |
+| Data | `StillCent/Data/` | Versioned SwiftData schemas (`StillCentSchemaV1`..`V7`), `AppDatabase`, `SecureStoreFilePolicy`, `SmsProcessingStore` (leases, fencing, trace/feedback hash chains, atomic settlement, projections), domain models |
+| Domain | `StillCent/Domain/` | `AlertSourceIdentity` (source channel resolution and canonical `[<App>]\n<Title>\n<Subtitle>\n<Body>` formatting), `AlertProcessingDiagnostics` code presentation |
+| Services | `StillCent/Services/` | `AlertIngestionService`, `FoundationModelExecutionGate`, `LocalDataService`, `ModelDiagnostics`, and `SmsProcessing/` (`SmsContractAssets`, `SmsPrefilter`, `StructuralSmsAnalyzer`, `FoundationSmsExtractor`, `SmsExtractorValidator`, `GroundedAccountResolver`, `SmsProcessingCoordinator`, `SmsReviewProjection`, `SmsProcessingJSON`) |
+| Intents | `StillCent/Intents/` | Background-safe `ImportTransactionAlertIntent` (including optional `subtitle` for iOS 27+ App Notifications) and `ImportWalletTransactionIntent` (deterministic Apple Pay intake) durable inbox admission |
+| Features | `StillCent/Features/` | SwiftUI `Onboarding`, `Shortcuts` (`AutomationSetupView`, `ShortcutSetupComponents`), `Home` (`CashFlowHeatmapEngine`, `CashFlowHeatmapCard`, `MonthlyStatementSheet`), `Transactions` (`TransactionsView`, `TimelineLedgerEngine`, `ManualAlertImportView`, `AlertProcessingDetailView`, `DecisionTraceTimeline`, `UnifiedGroundedEditorSheet`, `VerifiedLedgerReceiptSheet`), and `Settings` |
+| Shared | `StillCent/Shared/` | `ShortcutTemplates` (`ShortcutTemplateLinks`, `ShortcutPlatformCapabilities`, `ShortcutTemplate`, `ShortcutConnectionSnapshot`), `CurrencyFormatter`, `PrimaryCurrencySettings`, `ExtractionValidationSettings`, `ModelStatusView`, `LiveEngineInspectorSheet`, `Theme/` (`DirectionBColors`, `DirectionBTypography`, `DirectionBSurfaceModifiers`, `AppearanceSettings`, `RamsCounterbalanceMark`, `LiveEngineCoordinator`, `DirectionBTabBar`) |
+| Contract assets | `StillCent/Resources/SmsProcessing/` | `release-manifest.json` + 17 SHA-256-verified iOS schemas, profiles, and Apple FM prompt |
 
 ## Processing transparency and durable audit records
 
-Pocket Financer exposes owner-visible local audit records without fabricating private Apple model internals:
+StillCent exposes owner-visible local audit records without fabricating private Apple model internals:
 
 | Stage | Storage / Contract | Behavior |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Pocket Financer exposes owner-visible local audit records without fabricating pr
 | Prefilter | `SmsPrefilter` (`sms-prefilter/1`) | Body-only exclusion before inference for empty, digit-less, gaming promo, OTP, collect/mandate, telecom, brokerage EOD, and non-financial texts |
 | Advisory analysis | `SmsProcessingAnalysis` | Deterministic clauses, cues, and candidate spans supplied to the model as untrusted advice; redacted (`"{}"`) on `tombstoned_none` |
 | Model attempt | `SmsSelectorAttempt` | Stores request JSON, completion status, safe error code, and raw projected output JSON; request redacted (`"{}"`) on `tombstoned_none` |
-| Normalized result & gate | `SmsReconstructedResult` + `SmsPersistenceDecision` | Stores `pocketfinancer.processing-result/3` JSON and 11 gate checks (`rollout_mode: "automatic"`, `duplicate_assessment`, `account_resolution`) |
+| Normalized result & gate | `SmsReconstructedResult` + `SmsPersistenceDecision` | Stores `stillcent.processing-result/3` JSON and 11 gate checks (`rollout_mode: "automatic"`, `duplicate_assessment`, `account_resolution`) |
 | Decision trace | `SmsProcessingTraceEvent` | Hash-chained ordered stages (`claim`, `prefilter`, `analysis`, `triage`, `selector_execution`, `selector_validation`, `account_resolution`, `reconstruction`, `persistence_gate`, `settlement`, `recovery`) |
 | Ledger & revisions | `Transaction`, `SmsTransactionRevision`, `SmsUserFeedbackEvent` | Written atomically on automatic save or Review confirmation; subsequent ledger edits append new revisions without overwriting history |
 
@@ -68,10 +68,10 @@ Displays the outcome summary, tombstone `retentionState` when discarded, linked 
 
 ### Apple Foundation Models API limitations
 
-Apple's public iOS 26 Foundation Models API does not expose hidden reasoning, a stable owner-readable model build, per-request input/output token counts, tokens per second, numeric context-window size, KV-cache state, or confidence/logits. Pocket Financer reports these metrics as unavailable rather than estimating them.
+Apple's public iOS 26 Foundation Models API does not expose hidden reasoning, a stable owner-readable model build, per-request input/output token counts, tokens per second, numeric context-window size, KV-cache state, or confidence/logits. StillCent reports these metrics as unavailable rather than estimating them.
 
 ## Provenance, schema migrations, and cross-repo sync
 
 - **Runtime provenance:** Every `SmsOperationConfiguration` records `model_identity_kind: "system_managed_runtime"`, `model_file_sha256: null`, `wire_transport: "apple_fm_guided_flat"`, `grammar_enabled: false`, `grammar_sha256: null`, `strict_span_coordinates` (`false` by default), OS/runtime version, and SHA-256 digests verified from `release-manifest.json` (`SmsContractAssets.verify()`).
-- **Schema migrations:** Consecutive lightweight migrations across `PocketFinancerSchemaV1`..`V7` preserve existing stores without fabricating missing historical audit fields. Pre-V5 transactions receive an idempotent `SmsLegacyTransactionSnapshot` and revision `0` (`legacy_current_state_original_history_unknown`).
-- **Cross-repo contract sync:** `pocket-financer-intelligence/scripts/sync_native_assets.py --target ios` syncs `release-manifest.json` (19 total cross-platform artifacts), the 17 iOS-bundled assets under `PocketFinancer/Resources/SmsProcessing/`, and the 54 golden vectors in `PocketFinancerTests/Fixtures/prefilter-vectors.json`. [`pocket-financer-android`](https://github.com/pocket-financer/pocket-financer-android) consumes the Android target of the same release manifest.
+- **Schema migrations:** Consecutive lightweight migrations across `StillCentSchemaV1`..`V7` preserve existing stores without fabricating missing historical audit fields. Pre-V5 transactions receive an idempotent `SmsLegacyTransactionSnapshot` and revision `0` (`legacy_current_state_original_history_unknown`).
+- **Cross-repo contract sync:** `stillcent-intelligence/scripts/sync_native_assets.py --target ios` syncs `release-manifest.json` (19 total cross-platform artifacts), the 17 iOS-bundled assets under `StillCent/Resources/SmsProcessing/`, and the 54 golden vectors in `StillCentTests/Fixtures/prefilter-vectors.json`. [`stillcent-android`](https://github.com/stillcent/stillcent-android) consumes the Android target of the same release manifest.

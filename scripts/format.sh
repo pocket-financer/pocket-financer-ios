@@ -12,7 +12,7 @@ case "${1:-}" in
             --recursive \
             --parallel \
             --strict \
-            PocketFinancer PocketFinancerWidgets PocketFinancerTests PocketFinancerUITests
+            StillCent StillCentWidgets StillCentTests StillCentUITests
         ;;
     "" | --fix)
         xcrun swift-format format \
@@ -20,7 +20,7 @@ case "${1:-}" in
             --recursive \
             --parallel \
             --in-place \
-            PocketFinancer PocketFinancerWidgets PocketFinancerTests PocketFinancerUITests
+            StillCent StillCentWidgets StillCentTests StillCentUITests
         ;;
     *)
         echo "Usage: scripts/format.sh [--lint|--fix]" >&2

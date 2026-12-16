@@ -1,6 +1,6 @@
 # Security and Privacy Policy
 
-Pocket Financer processes sensitive financial alerts entirely on the user's iPhone. Never place a real bank message, account identifier, phone number, transaction screenshot, signing credential, or model transcript in a public or private GitHub issue.
+StillCent processes sensitive financial alerts entirely on the user's iPhone. Never place a real bank message, account identifier, phone number, transaction screenshot, signing credential, or model transcript in a public or private GitHub issue.
 
 ## Reporting a vulnerability
 

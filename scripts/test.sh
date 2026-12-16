@@ -5,7 +5,7 @@ set -eu
 repository_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repository_root"
 
-derived_data_path=${DERIVED_DATA_PATH:-/tmp/PocketFinancerDerivedData}
+derived_data_path=${DERIVED_DATA_PATH:-/tmp/StillCentDerivedData}
 test_destination=${TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=latest}
 xcodebuild_jobs=${XCODEBUILD_JOBS:-2}
 enable_code_coverage=${ENABLE_CODE_COVERAGE:-NO}
@@ -26,8 +26,8 @@ case "$enable_code_coverage" in
 esac
 
 set -- xcodebuild \
-    -project PocketFinancer.xcodeproj \
-    -scheme PocketFinancer \
+    -project StillCent.xcodeproj \
+    -scheme StillCent \
     -configuration Debug \
     -destination "$test_destination" \
     -derivedDataPath "$derived_data_path" \

@@ -1,16 +1,16 @@
-# Contributing to Pocket Financer (iOS)
+# Contributing to StillCent (iOS)
 
-Pocket Financer handles sensitive local financial data. Read [AGENTS.md](AGENTS.md) first and keep every change focused, privacy-safe, and auditable. `main` is a protected, releasable branch; all work lands through short-lived branches and pull requests.
+StillCent handles sensitive local financial data. Read [AGENTS.md](AGENTS.md) first and keep every change focused, privacy-safe, and auditable. `main` is a protected, releasable branch; all work lands through short-lived branches and pull requests.
 
 ## Workflow
 
 1. Branch from up-to-date `origin/main` using `<type>/<short-description>` (for example `feat/review-span-editing`, `fix/duplicate-window`, or `docs/shortcuts-clarity`).
-2. Keep changes scoped and add or update synthetic unit and UI tests (`PocketFinancerTests` / `PocketFinancerUITests`).
+2. Keep changes scoped and add or update synthetic unit and UI tests (`StillCentTests` / `StillCentUITests`).
 3. Verify locally on macOS (or confirm all checks pass on the pull request CI run):
    - `scripts/format.sh --lint`
    - `CONFIGURATION=Release scripts/build.sh`
    - `scripts/test.sh`
-   - If you touched synced contract assets, run `python ../pocket-financer-intelligence/scripts/sync_native_assets.py --check --target ios`.
+   - If you touched synced contract assets, run `python ../stillcent-intelligence/scripts/sync_native_assets.py --check --target ios`.
 4. Open a pull request targeting `main` with a Conventional Commit title (`feat:`, `fix:`, `perf:`, `refactor:`, `revert:`, `test:`, `docs:`, `build:`, `ci:`, `chore:`), because the squash-merge title becomes the commit on `main`.
 5. For ingestion or persistence changes, document duplicate handling, crash recovery, raw-evidence retention/tombstones, schema migration impact, and model-unavailable behavior in the PR description.
 6. For UI changes, verify Dynamic Type, VoiceOver labels, dark mode, and Reduce Motion on an iPhone simulator.

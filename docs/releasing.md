@@ -1,6 +1,6 @@
 # CI, Branching, and Releasing
 
-Pocket Financer uses protected pull requests, required CI checks, and Release Please as a controlled release gate. Development proceeds through short-lived branches while the repository owner chooses if and when to merge the automated draft release pull request. TestFlight and App Store distribution are deliberately outside automatic GitHub release preparation.
+StillCent uses protected pull requests, required CI checks, and Release Please as a controlled release gate. Development proceeds through short-lived branches while the repository owner chooses if and when to merge the automated draft release pull request. TestFlight and App Store distribution are deliberately outside automatic GitHub release preparation.
 
 Executable workflow files under `.github/workflows/` are the final authority. Update this guide in the same pull request whenever CI or release behavior changes.
 
@@ -14,7 +14,7 @@ Executable workflow files under `.github/workflows/` are the final authority. Up
 - Strict `swift-format` lint (`scripts/format.sh --lint`).
 - Unsigned Release simulator build (`CONFIGURATION=Release scripts/build.sh`).
 - Serial unit and UI smoke tests with code coverage (`ENABLE_CODE_COVERAGE=YES scripts/test.sh`).
-- Fourteen-day artifact retention for `PocketFinancer.xcresult` and exported JSON coverage.
+- Fourteen-day artifact retention for `StillCent.xcresult` and exported JSON coverage.
 
 `.github/workflows/pr-title.yml` runs the required **`Conventional Commit title`** check on PR events and `workflow_dispatch` invocations from `release.yml`.
 
