@@ -5,13 +5,27 @@ import Foundation
 /// template gracefully falls back to manual setup steps.
 nonisolated enum ShortcutTemplateLinks {
     /// Template 1: Apple Pay (`Wallet` trigger -> `Import Wallet Transaction`).
-    static let applePayURLString: String? = nil
+    static let applePayURLString: String? =
+        "https://www.icloud.com/shortcuts/9a2e98a73bca4ba08c6c3e4261b7f227"
 
     /// Template 2: App Notifications (`Notification` trigger -> `Import Transaction Alert`, iOS 27+).
-    static let appNotificationsURLString: String? = nil
+    static let appNotificationsURLString: String? =
+        "https://www.icloud.com/shortcuts/8182a97ca2d74c9b9b5cec0a9122451f"
 
     /// Template 3: Bank SMS (`Message` trigger -> `Import Transaction Alert`).
-    static let bankSMSURLString: String? = nil
+    /// Apple Shortcuts joins multiple Message criteria with AND, so each currency token uses its own shortcut.
+    static let bankSMSINRURLString: String? =
+        "https://www.icloud.com/shortcuts/816fd32001614fb795279562690b0f8b"
+    static let bankSMSRsURLString: String? =
+        "https://www.icloud.com/shortcuts/d6afe14aa1fe4118b8d73c1f36292b95"
+    static let bankSMSRupeeURLString: String? =
+        "https://www.icloud.com/shortcuts/1900536b5c8942aa999962dc0aa9f035"
+
+    static let bankSMSVariantConfigs: [(id: String, badgeLabel: String, urlString: String?)] = [
+        ("bank-sms-inr", "INR", bankSMSINRURLString),
+        ("bank-sms-rs", "Rs", bankSMSRsURLString),
+        ("bank-sms-rupee", "₹", bankSMSRupeeURLString),
+    ]
 
     static func urlString(for kind: ShortcutTemplateKind) -> String? {
         switch kind {
@@ -20,7 +34,20 @@ nonisolated enum ShortcutTemplateLinks {
         case .appNotifications:
             appNotificationsURLString
         case .bankSMS:
-            bankSMSURLString
+            bankSMSINRURLString
+        }
+    }
+
+    static func installOptions(for kind: ShortcutTemplateKind) -> [ShortcutInstallOption] {
+        switch kind {
+        case .applePay, .appNotifications:
+            guard let url = validatedURL(from: urlString(for: kind)) else { return [] }
+            return [ShortcutInstallOption(id: kind.id, badgeLabel: nil, url: url)]
+        case .bankSMS:
+            return bankSMSVariantConfigs.compactMap { config in
+                guard let url = validatedURL(from: config.urlString) else { return nil }
+                return ShortcutInstallOption(id: config.id, badgeLabel: config.badgeLabel, url: url)
+            }
         }
     }
 
@@ -99,18 +126,30 @@ nonisolated enum ShortcutTemplateKind: String, CaseIterable, Identifiable, Senda
     var id: String { rawValue }
 }
 
+nonisolated struct ShortcutInstallOption: Identifiable, Equatable, Sendable {
+    let id: String
+    let badgeLabel: String?
+    let url: URL
+}
+
 nonisolated struct ShortcutTemplate: Identifiable, Equatable, Sendable {
     let kind: ShortcutTemplateKind
-    let iCloudURL: URL?
+    let installOptions: [ShortcutInstallOption]
+
+    var iCloudURL: URL? { installOptions.first?.url }
+
+    init(kind: ShortcutTemplateKind, installOptions: [ShortcutInstallOption]) {
+        self.kind = kind
+        self.installOptions = installOptions
+    }
 
     init(kind: ShortcutTemplateKind, iCloudURL: URL?) {
-        self.kind = kind
-        self.iCloudURL = iCloudURL
+        let options = iCloudURL.map { [ShortcutInstallOption(id: kind.id, badgeLabel: nil, url: $0)] } ?? []
+        self.init(kind: kind, installOptions: options)
     }
 
     init(kind: ShortcutTemplateKind) {
-        let configured = ShortcutTemplateLinks.urlString(for: kind)
-        self.init(kind: kind, iCloudURL: ShortcutTemplateLinks.validatedURL(from: configured))
+        self.init(kind: kind, installOptions: ShortcutTemplateLinks.installOptions(for: kind))
     }
 
     var id: String { kind.id }
@@ -184,7 +223,7 @@ nonisolated struct ShortcutTemplate: Identifiable, Equatable, Sendable {
     }
 
     func canUseOneTapInstall(on capabilities: ShortcutPlatformCapabilities) -> Bool {
-        capabilities.supportsShareableAutomations && iCloudURL != nil
+        capabilities.supportsShareableAutomations && !installOptions.isEmpty
     }
 
     var postImportChecklist: [String] {

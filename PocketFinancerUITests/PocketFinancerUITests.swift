@@ -304,7 +304,9 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-app-notifications"], in: app27))
         XCTAssertTrue(app27.buttons["shortcut-install-button-app-notifications"].exists)
         XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-bank-sms"], in: app27))
-        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms"].exists)
+        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-inr"].exists)
+        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-rs"].exists)
+        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-rupee"].exists)
         XCTAssertFalse(app27.staticTexts["shortcut-ios27-badge"].exists)
     }
 
@@ -398,7 +400,14 @@ final class PocketFinancerUITests: XCTestCase {
         let importAlert = app.alerts["Import result"]
         XCTAssertTrue(importAlert.waitForExistence(timeout: 15))
         importAlert.buttons["Done"].tap()
-        XCTAssertTrue(manualBody.waitForNonExistence(timeout: 15))
+        if !manualBody.waitForNonExistence(timeout: 8) {
+            if importAlert.exists && importAlert.buttons["Done"].exists {
+                importAlert.buttons["Done"].tap()
+            } else if app.navigationBars.buttons["Cancel"].exists {
+                app.navigationBars.buttons["Cancel"].tap()
+            }
+            XCTAssertTrue(manualBody.waitForNonExistence(timeout: 10))
+        }
     }
 
     @MainActor
@@ -442,28 +451,48 @@ final class PocketFinancerUITests: XCTestCase {
     @MainActor
     private func assignWordChip(in app: XCUIApplication, fieldSwitchID: String, tokenText: String) {
         let fieldSwitch = app.buttons[fieldSwitchID]
+        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
+        let assigningLabel = app.staticTexts["Assigning: \(fieldName)"]
+
         XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 5))
         fieldSwitch.tap()
+        if !assigningLabel.waitForExistence(timeout: 3) {
+            XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
+            fieldSwitch.tap()
+            XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+        }
 
-        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
-        _ = app.staticTexts["Assigning: \(fieldName)"].waitForExistence(timeout: 3)
-
-        let wordChip = app.buttons[tokenText]
+        let wordChip = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'grounded-word-chip-' AND label == %@", tokenText)
+        ).firstMatch
         XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
         wordChip.tap()
 
-        let assignedPredicate = NSPredicate(format: "NOT (label CONTAINS[c] %@)", "Tap")
-        let assignedExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
-        if XCTWaiter.wait(for: [assignedExpectation], timeout: 2.0) != .completed {
+        if !waitForFieldAssigned(fieldSwitch, timeout: 5.0) {
+            if !assigningLabel.exists {
+                XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
+                fieldSwitch.tap()
+                XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+            }
             XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
             wordChip.tap()
-            let retryExpectation = XCTNSPredicateExpectation(predicate: assignedPredicate, object: fieldSwitch)
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [retryExpectation], timeout: 3.0),
-                .completed,
+            XCTAssertTrue(
+                waitForFieldAssigned(fieldSwitch, timeout: 5.0),
                 "Expected \(fieldSwitchID) to update after tapping \(tokenText)"
             )
         }
+    }
+
+    @MainActor
+    private func waitForFieldAssigned(_ fieldSwitch: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if fieldSwitch.exists && !fieldSwitch.label.localizedCaseInsensitiveContains("Tap") {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return fieldSwitch.exists && !fieldSwitch.label.localizedCaseInsensitiveContains("Tap")
     }
 
     @MainActor

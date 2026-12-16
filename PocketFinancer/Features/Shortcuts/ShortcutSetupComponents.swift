@@ -226,8 +226,8 @@ struct ShortcutTemplateCard: View {
 
                 if !isSupported {
                     unsupportedIOS26Content
-                } else if template.canUseOneTapInstall(on: capabilities), let url = template.iCloudURL {
-                    oneTapInstallContent(url: url)
+                } else if template.canUseOneTapInstall(on: capabilities) {
+                    oneTapInstallContent(options: template.installOptions)
                 } else {
                     manualSetupContent
                 }
@@ -303,27 +303,23 @@ struct ShortcutTemplateCard: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func oneTapInstallContent(url: URL) -> some View {
+    private func oneTapInstallContent(options: [ShortcutInstallOption]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button {
-                openURL(url)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Add to Shortcuts")
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .font(DirectionBFont.monoSmall)
-                .foregroundStyle(DirectionBColor.canvas)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(
-                    DirectionBColor.inkPrimary,
-                    in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+            if options.count == 1, let option = options.first {
+                oneTapInstallButton(
+                    title: option.badgeLabel.map { "Add \($0)" } ?? "Add to Shortcuts",
+                    option: option
                 )
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(options) { option in
+                        oneTapInstallButton(
+                            title: option.badgeLabel.map { "Add \($0)" } ?? "Add",
+                            option: option
+                        )
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("shortcut-install-button-\(template.id)")
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("AFTER TAPPING ADD SHORTCUT")
@@ -358,6 +354,28 @@ struct ShortcutTemplateCard: View {
             .font(DirectionBFont.caption.weight(.medium))
             .tint(DirectionBColor.inkMuted)
         }
+    }
+
+    private func oneTapInstallButton(title: String, option: ShortcutInstallOption) -> some View {
+        Button {
+            openURL(option.url)
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .font(DirectionBFont.monoSmall)
+            .foregroundStyle(DirectionBColor.canvas)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                DirectionBColor.inkPrimary,
+                in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("shortcut-install-button-\(option.id)")
     }
 
     private var manualSetupContent: some View {

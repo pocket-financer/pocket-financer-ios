@@ -55,16 +55,35 @@ final class ShortcutTemplatesAndConnectionTests: XCTestCase {
     }
 
     func testConfiguredProductionLinksAreValidWhenPresent() {
-        for kind in ShortcutTemplateKind.allCases {
-            guard let raw = ShortcutTemplateLinks.urlString(for: kind) else { continue }
-            XCTAssertNotNil(ShortcutTemplateLinks.validatedURL(from: raw), "\(kind) link is not a valid iCloud URL")
+        let singleLinks: [(ShortcutTemplateKind, String?)] = [
+            (.applePay, ShortcutTemplateLinks.applePayURLString),
+            (.appNotifications, ShortcutTemplateLinks.appNotificationsURLString),
+        ]
+        for (kind, raw) in singleLinks {
+            XCTAssertEqual(ShortcutTemplateLinks.urlString(for: kind), raw)
+            if let raw {
+                XCTAssertNotNil(
+                    ShortcutTemplateLinks.validatedURL(from: raw),
+                    "\(kind) link is not a valid iCloud URL"
+                )
+            }
         }
-        XCTAssertEqual(ShortcutTemplateLinks.urlString(for: .applePay), ShortcutTemplateLinks.applePayURLString)
+
+        XCTAssertEqual(ShortcutTemplateLinks.urlString(for: .bankSMS), ShortcutTemplateLinks.bankSMSINRURLString)
+        for config in ShortcutTemplateLinks.bankSMSVariantConfigs {
+            guard let raw = config.urlString else { continue }
+            XCTAssertNotNil(
+                ShortcutTemplateLinks.validatedURL(from: raw),
+                "\(config.id) link is not a valid iCloud URL"
+            )
+        }
+
+        XCTAssertEqual(ShortcutTemplateLinks.installOptions(for: .applePay).count, 1)
+        XCTAssertEqual(ShortcutTemplateLinks.installOptions(for: .appNotifications).count, 1)
         XCTAssertEqual(
-            ShortcutTemplateLinks.urlString(for: .appNotifications),
-            ShortcutTemplateLinks.appNotificationsURLString
+            ShortcutTemplateLinks.installOptions(for: .bankSMS).map(\.badgeLabel),
+            ["INR", "Rs", "₹"]
         )
-        XCTAssertEqual(ShortcutTemplateLinks.urlString(for: .bankSMS), ShortcutTemplateLinks.bankSMSURLString)
     }
 
     // MARK: - Platform capabilities and ordering
@@ -159,11 +178,21 @@ final class ShortcutTemplatesAndConnectionTests: XCTestCase {
 
     func testOrderedTemplatesResolveConfiguredLinksThroughValidator() {
         for template in ShortcutTemplate.ordered(for: ios27) {
-            let configured = ShortcutTemplateLinks.validatedURL(
-                from: ShortcutTemplateLinks.urlString(for: template.kind)
-            )
-            XCTAssertEqual(template.iCloudURL, configured)
+            let expectedOptions = ShortcutTemplateLinks.installOptions(for: template.kind)
+            XCTAssertEqual(template.installOptions, expectedOptions)
+            XCTAssertEqual(template.iCloudURL, expectedOptions.first?.url)
         }
+    }
+
+    func testMultiOptionTemplateEnablesOneTapInstallOnIOS27Only() {
+        let options = [
+            ShortcutInstallOption(id: "bank-sms-inr", badgeLabel: "INR", url: sampleURL!),
+            ShortcutInstallOption(id: "bank-sms-rs", badgeLabel: "Rs", url: sampleURL!),
+        ]
+        let template = ShortcutTemplate(kind: .bankSMS, installOptions: options)
+        XCTAssertFalse(template.canUseOneTapInstall(on: ios26))
+        XCTAssertTrue(template.canUseOneTapInstall(on: ios27))
+        XCTAssertEqual(template.installOptions.map(\.id), ["bank-sms-inr", "bank-sms-rs"])
     }
 
     // MARK: - Connection snapshot

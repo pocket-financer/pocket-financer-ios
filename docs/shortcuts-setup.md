@@ -137,10 +137,10 @@ Shortcuts binds third-party AppIntent actions to the app's bundle identifier. Be
    - **Template 1 — `Pocket Financer · Apple Pay`:** **`Automation` → `Apps` → `Wallet`** (*"When I tap a Wallet Card or Pass"*) → **Apps → Pocket Financer → Import Wallet Transaction** → map `Amount` → `Shortcut Input → Amount`, `Counterparty / Merchant` → `Shortcut Input → Merchant`, `Card or Pass` → `Shortcut Input → Card or Pass`, leave `Currency` empty, toggle **`Show When Run` OFF**.
    - **Template 2 — `Pocket Financer · App Notifications`:** **`Automation` → `Apps` → `Notification`** (leave app filter generic/empty so recipients pick their own financial apps) → **Apps → Pocket Financer → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Notification Body`, `Notification Title` → `Shortcut Input → Title`, `Notification Subtitle` → `Shortcut Input → Subtitle`, `Source Application` → `Shortcut Input → App Name`, leave `Sender` and `Received At` empty, toggle **`Show When Run` OFF**.
    - **Template 3 — `Pocket Financer · Bank SMS`:** **`Automation` → `Communication` → `Message`** (leave Sender empty; set `Message Contains` to a default keyword such as `debited` or an Import Question) → **Apps → Pocket Financer → Import Transaction Alert** → map `Message Body` → `Shortcut Input → Content`, leave `Notification Title`, `Notification Subtitle`, `Sender`, `Received At`, and `Source Application` empty, toggle **`Show When Run` OFF**.
-4. Paste the 3 `https://www.icloud.com/shortcuts/<id>` URLs into `ShortcutTemplateLinks` in [PocketFinancer/Shared/ShortcutTemplates.swift](../PocketFinancer/Shared/ShortcutTemplates.swift):
+4. Paste the `https://www.icloud.com/shortcuts/<id>` URLs into `ShortcutTemplateLinks` in [PocketFinancer/Shared/ShortcutTemplates.swift](../PocketFinancer/Shared/ShortcutTemplates.swift):
    - `applePayURLString`
    - `appNotificationsURLString`
-   - `bankSMSURLString`
+   - `bankSMSINRURLString`, `bankSMSRsURLString`, `bankSMSRupeeURLString`
 5. Run `scripts/format.sh --lint && scripts/test.sh` to verify URL validation and tests pass.
 
 ---

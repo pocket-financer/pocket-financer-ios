@@ -160,65 +160,91 @@ struct OnboardingView: View {
     }
 
     private func onboardingTemplateRow(for template: ShortcutTemplate) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: template.symbolName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(template.tint.color)
-                .frame(width: 28, height: 28)
-                .background(
-                    template.tint.softColor,
-                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                )
+        let canOneTap = template.canUseOneTapInstall(on: capabilities)
+        let options = template.installOptions
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(template.title)
-                    .font(DirectionBFont.bodyMedium)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                Text(template.subtitle)
-                    .font(DirectionBFont.caption)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: template.symbolName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(template.tint.color)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        template.tint.softColor,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
 
-            if template.canUseOneTapInstall(on: capabilities), let url = template.iCloudURL {
-                Button {
-                    openURL(url)
-                } label: {
-                    Text("Add ↗")
-                        .font(DirectionBFont.monoBadge)
-                        .foregroundStyle(DirectionBColor.canvas)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            DirectionBColor.inkPrimary,
-                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                        )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(template.title)
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    Text(template.subtitle)
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .directionBSingleLineReadout()
-                .accessibilityIdentifier("shortcut-install-button-\(template.id)")
-            } else {
-                Button {
-                    if let shortcutsURL = URL(string: "shortcuts://") {
-                        openURL(shortcutsURL)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if canOneTap, options.count == 1, let option = options.first {
+                    onboardingInstallPill(
+                        title: option.badgeLabel.map { "Add \($0) ↗" } ?? "Add ↗",
+                        accessibilityID: "shortcut-install-button-\(option.id)",
+                        url: option.url
+                    )
+                } else if !canOneTap {
+                    Button {
+                        if let shortcutsURL = URL(string: "shortcuts://") {
+                            openURL(shortcutsURL)
+                        }
+                    } label: {
+                        Text("Setup ↗")
+                            .font(DirectionBFont.monoBadge)
+                            .foregroundStyle(DirectionBColor.vermilion)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                DirectionBColor.vermilionSoft,
+                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                            )
                     }
-                } label: {
-                    Text("Setup ↗")
-                        .font(DirectionBFont.monoBadge)
-                        .foregroundStyle(DirectionBColor.vermilion)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            DirectionBColor.vermilionSoft,
-                            in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                        )
+                    .buttonStyle(.plain)
+                    .directionBSingleLineReadout()
+                    .accessibilityIdentifier("shortcut-install-button-\(template.id)")
                 }
-                .buttonStyle(.plain)
-                .directionBSingleLineReadout()
-                .accessibilityIdentifier("shortcut-install-button-\(template.id)")
+            }
+
+            if canOneTap, options.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(options) { option in
+                        onboardingInstallPill(
+                            title: option.badgeLabel.map { "Add \($0) ↗" } ?? "Add ↗",
+                            accessibilityID: "shortcut-install-button-\(option.id)",
+                            url: option.url
+                        )
+                    }
+                }
+                .padding(.leading, 38)
             }
         }
+    }
+
+    private func onboardingInstallPill(title: String, accessibilityID: String, url: URL) -> some View {
+        Button {
+            openURL(url)
+        } label: {
+            Text(title)
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(DirectionBColor.canvas)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    DirectionBColor.inkPrimary,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .directionBSingleLineReadout()
+        .accessibilityIdentifier(accessibilityID)
     }
 
     private var onboardingManualSetupContent: some View {
