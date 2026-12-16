@@ -718,17 +718,17 @@ struct UnifiedGroundedEditorSheet: View {
             Text(title)
                 .font(DirectionBFont.monoBadge)
                 .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DirectionBColor.surface)
-                    }
-                }
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? DirectionBColor.surface : Color.clear)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .directionBSingleLineReadout()
     }
 
     private func accountKindSegment(title: String, kind: AccountKind, current: AccountKind) -> some View {
@@ -739,17 +739,17 @@ struct UnifiedGroundedEditorSheet: View {
             Text(title)
                 .font(DirectionBFont.monoBadge)
                 .foregroundStyle(isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DirectionBColor.surface)
-                    }
-                }
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? DirectionBColor.surface : Color.clear)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .directionBSingleLineReadout()
         .accessibilityIdentifier("editor-new-account-kind-\(kind.rawValue)")
     }
 

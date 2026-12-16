@@ -85,7 +85,7 @@ struct ManualAlertImportView: View {
                         Text("COUNTERPARTY")
                             .font(DirectionBFont.monoEyebrow)
                             .foregroundStyle(DirectionBColor.inkMuted)
-                        TextField("Coffee shop, person, or merchant", text: $counterparty)
+                        TextField("Coffee shop, person, or merchant (optional)", text: $counterparty)
                             .font(DirectionBFont.body)
                             .foregroundStyle(DirectionBColor.inkPrimary)
                             .accessibilityIdentifier("manual-quick-counterparty")
@@ -238,9 +238,13 @@ struct ManualAlertImportView: View {
     }
 
     private var isQuickEntryValid: Bool {
-        let trimmedCounterparty = counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedCounterparty.isEmpty else { return false }
-        return CurrencyFormatter.minorUnits(fromMajorUnitText: amountText, currencyCode: currencyCode) != nil
+        guard
+            let minorUnits = CurrencyFormatter.minorUnits(
+                fromMajorUnitText: amountText,
+                currencyCode: currencyCode
+            )
+        else { return false }
+        return minorUnits > 0
     }
 
     private func saveQuickEntry() async {

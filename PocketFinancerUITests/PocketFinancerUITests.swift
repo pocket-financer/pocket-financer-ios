@@ -403,26 +403,56 @@ final class PocketFinancerUITests: XCTestCase {
             "Account menu label should stay on a single line"
         )
 
-        let counterpartyField = app.textFields["manual-quick-counterparty"]
-        XCTAssertTrue(waitForHittable(counterpartyField, timeout: 5))
-        counterpartyField.tap()
-        counterpartyField.typeText("Blue Bottle Coffee")
+        let saveButton = app.buttons["manual-quick-entry-submit"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(saveButton.isEnabled, "Save should stay disabled until an amount is entered")
 
+        // Leave counterparty empty to verify it is optional while amount is required.
         let amountField = app.textFields["manual-quick-amount"]
         XCTAssertTrue(waitForHittable(amountField, timeout: 5))
         amountField.tap()
         amountField.typeText("320")
 
-        let saveButton = app.buttons["manual-quick-entry-submit"]
         XCTAssertTrue(waitForHittable(saveButton, timeout: 5))
-        XCTAssertTrue(saveButton.isEnabled)
+        XCTAssertTrue(saveButton.isEnabled, "Save should enable once a valid amount is entered")
         saveButton.tap()
 
         XCTAssertTrue(app.navigationBars["Manual Entry"].waitForNonExistence(timeout: 10))
         let savedRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "Blue Bottle Coffee")
+            NSPredicate(format: "label CONTAINS[c] %@", "Manual Entry")
         ).firstMatch
-        XCTAssertTrue(savedRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForHittable(savedRow, timeout: 10))
+        savedRow.tap()
+
+        let editButton = app.buttons["receipt-edit-button"]
+        XCTAssertTrue(waitForHittable(editButton, timeout: 10))
+        editButton.tap()
+
+        XCTAssertTrue(app.navigationBars["Edit Transaction"].waitForExistence(timeout: 10))
+        let fallbackToggle = app.buttons["editor-manual-fallback-toggle"]
+        XCTAssertTrue(scrollToHittable(fallbackToggle, in: app, maximumSwipes: 6))
+        fallbackToggle.tap()
+
+        let cardSegment = app.buttons["editor-new-account-kind-card"]
+        let bankSegment = app.buttons["editor-new-account-kind-account"]
+        XCTAssertTrue(scrollToHittable(cardSegment, in: app, maximumSwipes: 6))
+        XCTAssertTrue(bankSegment.waitForExistence(timeout: 5))
+
+        let editAttachment = XCTAttachment(screenshot: app.screenshot())
+        editAttachment.name = "edit-transaction-account-kind"
+        editAttachment.lifetime = .keepAlways
+        add(editAttachment)
+
+        XCTAssertGreaterThan(
+            cardSegment.frame.width,
+            100,
+            "Card segment should expand evenly instead of collapsing to its text width"
+        )
+        XCTAssertLessThan(
+            abs(cardSegment.frame.width - bankSegment.frame.width),
+            10,
+            "Card and Bank Account segments should have equal width"
+        )
     }
 
     @MainActor
