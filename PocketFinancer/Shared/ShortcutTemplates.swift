@@ -18,7 +18,8 @@ nonisolated enum ShortcutTemplateLinks {
         "https://www.icloud.com/shortcuts/816fd32001614fb795279562690b0f8b"
     static let bankSMSRsURLString: String? =
         "https://www.icloud.com/shortcuts/d6afe14aa1fe4118b8d73c1f36292b95"
-    static let bankSMSRupeeURLString: String? = nil
+    static let bankSMSRupeeURLString: String? =
+        "https://www.icloud.com/shortcuts/1900536b5c8942aa999962dc0aa9f035"
 
     static let bankSMSVariantConfigs: [(id: String, badgeLabel: String, urlString: String?)] = [
         ("bank-sms-inr", "INR", bankSMSINRURLString),

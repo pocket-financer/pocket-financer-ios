@@ -82,7 +82,7 @@ final class ShortcutTemplatesAndConnectionTests: XCTestCase {
         XCTAssertEqual(ShortcutTemplateLinks.installOptions(for: .appNotifications).count, 1)
         XCTAssertEqual(
             ShortcutTemplateLinks.installOptions(for: .bankSMS).map(\.badgeLabel),
-            ["INR", "Rs"]
+            ["INR", "Rs", "₹"]
         )
     }
 

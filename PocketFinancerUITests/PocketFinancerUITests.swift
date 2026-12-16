@@ -306,6 +306,7 @@ final class PocketFinancerUITests: XCTestCase {
         XCTAssertTrue(reveal(app27.descendants(matching: .any)["shortcut-template-card-bank-sms"], in: app27))
         XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-inr"].exists)
         XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-rs"].exists)
+        XCTAssertTrue(app27.buttons["shortcut-install-button-bank-sms-rupee"].exists)
         XCTAssertFalse(app27.staticTexts["shortcut-ios27-badge"].exists)
     }
 
