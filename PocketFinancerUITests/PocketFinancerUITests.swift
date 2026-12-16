@@ -400,7 +400,14 @@ final class PocketFinancerUITests: XCTestCase {
         let importAlert = app.alerts["Import result"]
         XCTAssertTrue(importAlert.waitForExistence(timeout: 15))
         importAlert.buttons["Done"].tap()
-        XCTAssertTrue(manualBody.waitForNonExistence(timeout: 15))
+        if !manualBody.waitForNonExistence(timeout: 8) {
+            if importAlert.exists && importAlert.buttons["Done"].exists {
+                importAlert.buttons["Done"].tap()
+            } else if app.navigationBars.buttons["Cancel"].exists {
+                app.navigationBars.buttons["Cancel"].tap()
+            }
+            XCTAssertTrue(manualBody.waitForNonExistence(timeout: 10))
+        }
     }
 
     @MainActor

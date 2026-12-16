@@ -92,7 +92,13 @@ struct ManualAlertImportView: View {
                     set: { if !$0 { resultMessage = nil } }
                 )
             ) {
-                Button("Done") { dismiss() }
+                Button("Done") {
+                    resultMessage = nil
+                    Task { @MainActor in
+                        await Task.yield()
+                        dismiss()
+                    }
+                }
             } message: {
                 Text(resultMessage ?? "")
             }
