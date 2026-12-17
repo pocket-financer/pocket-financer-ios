@@ -6,20 +6,20 @@ import Foundation
 nonisolated enum ShortcutTemplateLinks {
     /// Template 1: Apple Pay (`Wallet` trigger -> `Import Wallet Transaction`).
     static let applePayURLString: String? =
-        "https://www.icloud.com/shortcuts/9a2e98a73bca4ba08c6c3e4261b7f227"
+        "https://www.icloud.com/shortcuts/e3b8f84f49cd45d791a4d7173ea69e11"
 
     /// Template 2: App Notifications (`Notification` trigger -> `Import Transaction Alert`, iOS 27+).
     static let appNotificationsURLString: String? =
-        "https://www.icloud.com/shortcuts/8182a97ca2d74c9b9b5cec0a9122451f"
+        "https://www.icloud.com/shortcuts/28ef0f0756814212a6337c8837a104c3"
 
     /// Template 3: Bank SMS (`Message` trigger -> `Import Transaction Alert`).
     /// Apple Shortcuts joins multiple Message criteria with AND, so each currency token uses its own shortcut.
     static let bankSMSINRURLString: String? =
-        "https://www.icloud.com/shortcuts/816fd32001614fb795279562690b0f8b"
+        "https://www.icloud.com/shortcuts/9d57728c260141b4b020da829d876ea3"
     static let bankSMSRsURLString: String? =
-        "https://www.icloud.com/shortcuts/d6afe14aa1fe4118b8d73c1f36292b95"
+        "https://www.icloud.com/shortcuts/bb9087af90d0440784ae68b0114c2855"
     static let bankSMSRupeeURLString: String? =
-        "https://www.icloud.com/shortcuts/1900536b5c8942aa999962dc0aa9f035"
+        "https://www.icloud.com/shortcuts/729412d738fc493ab2d1c4f6db1f2cdb"
 
     static let bankSMSVariantConfigs: [(id: String, badgeLabel: String, urlString: String?)] = [
         ("bank-sms-inr", "INR", bankSMSINRURLString),
