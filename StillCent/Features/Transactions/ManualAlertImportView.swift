@@ -17,6 +17,7 @@ struct ManualAlertImportView: View {
 
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @FocusState private var isAmountFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -26,7 +27,7 @@ struct ManualAlertImportView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .directionBCanvas()
-            .navigationTitle("Manual Entry")
+            .navigationTitle("Add Transaction")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -60,6 +61,7 @@ struct ManualAlertImportView: View {
             if selectedAccountID == nil {
                 selectedAccountID = accounts.first?.id
             }
+            isAmountFocused = true
         }
     }
 
@@ -72,148 +74,172 @@ struct ManualAlertImportView: View {
         return TransactionAccountFilter.displayLabel(for: account)
     }
 
+    private var currencySymbol: String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currencyCode
+        formatter.locale = Locale(identifier: currencyCode == "INR" ? "en_IN" : Locale.current.identifier)
+        return formatter.currencySymbol ?? currencyCode
+    }
+
     private var quickEntryContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("TRANSACTION DETAILS")
-                    .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: 14) {
+            amountHeroCard
 
-                VStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("COUNTERPARTY")
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                        TextField("Coffee shop, person, or merchant (optional)", text: $counterparty)
-                            .font(DirectionBFont.body)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .accessibilityIdentifier("manual-quick-counterparty")
-                    }
-                    .padding(12)
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("COUNTERPARTY")
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                    TextField("Coffee shop, person, or store (optional)", text: $counterparty)
+                        .font(DirectionBFont.body)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .accessibilityIdentifier("manual-quick-counterparty")
+                }
+                .padding(12)
 
-                    DirectionBHairlineRule()
+                DirectionBHairlineRule()
 
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("AMOUNT")
-                                .font(DirectionBFont.monoEyebrow)
-                                .foregroundStyle(DirectionBColor.inkMuted)
-                            TextField("0.00", text: $amountText)
-                                .keyboardType(.decimalPad)
-                                .font(DirectionBFont.monoAmount)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                                .accessibilityIdentifier("manual-quick-amount")
+                HStack(alignment: .center, spacing: 12) {
+                    Text("ACCOUNT")
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 12)
+                    Menu {
+                        Button {
+                            selectedAccountID = nil
+                        } label: {
+                            if selectedAccountID == nil {
+                                Label("Cash / Unassigned", systemImage: "checkmark")
+                            } else {
+                                Text("Cash / Unassigned")
+                            }
                         }
-
-                        Menu {
-                            ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
-                                Button {
-                                    currencyCode = code
-                                } label: {
-                                    if code == currencyCode {
-                                        Label(code, systemImage: "checkmark")
-                                    } else {
-                                        Text(code)
-                                    }
+                        ForEach(accounts) { account in
+                            let label = TransactionAccountFilter.displayLabel(for: account)
+                            Button {
+                                selectedAccountID = account.id
+                            } label: {
+                                if selectedAccountID == account.id {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
                                 }
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(currencyCode)
-                                Text("▾")
-                            }
-                            .font(DirectionBFont.monoBadge)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
                         }
-                        .accessibilityIdentifier("manual-quick-currency")
-                    }
-                    .padding(12)
-
-                    DirectionBHairlineRule()
-
-                    HStack(spacing: 12) {
-                        Text("DIRECTION")
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                        Spacer()
-                        HStack(spacing: 2) {
-                            quickDirectionPill(.debit, title: "Debit (Out)")
-                            quickDirectionPill(.credit, title: "Credit (In)")
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(selectedAccountLabel)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("▾")
+                                .foregroundStyle(DirectionBColor.inkMuted)
                         }
-                        .padding(2)
+                        .font(DirectionBFont.monoBadge)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                         .directionBRecessed(cornerRadius: DirectionBRadius.chip)
                     }
-                    .padding(12)
-
-                    DirectionBHairlineRule()
-
-                    HStack(alignment: .center, spacing: 12) {
-                        Text("ACCOUNT")
-                            .font(DirectionBFont.monoEyebrow)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 12)
-                        Menu {
-                            Button {
-                                selectedAccountID = nil
-                            } label: {
-                                if selectedAccountID == nil {
-                                    Label("Cash / Unassigned", systemImage: "checkmark")
-                                } else {
-                                    Text("Cash / Unassigned")
-                                }
-                            }
-                            ForEach(accounts) { account in
-                                let label = TransactionAccountFilter.displayLabel(for: account)
-                                Button {
-                                    selectedAccountID = account.id
-                                } label: {
-                                    if selectedAccountID == account.id {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(selectedAccountLabel)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                Text("▾")
-                                    .foregroundStyle(DirectionBColor.inkMuted)
-                            }
-                            .font(DirectionBFont.monoBadge)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
-                        }
-                        .accessibilityLabel("Account")
-                        .accessibilityValue(selectedAccountLabel)
-                        .accessibilityIdentifier("manual-quick-account")
-                    }
-                    .padding(12)
-
-                    DirectionBHairlineRule()
-
-                    DatePicker("Timestamp", selection: $occurredAt)
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .padding(12)
+                    .accessibilityLabel("Account")
+                    .accessibilityValue(selectedAccountLabel)
+                    .accessibilityIdentifier("manual-quick-account")
                 }
-                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
-            }
+                .padding(12)
 
-            Text("Saves directly to your local encrypted ledger — ideal for cash or unnotified spends.")
+                DirectionBHairlineRule()
+
+                HStack(alignment: .center, spacing: 12) {
+                    Text("DATE & TIME")
+                        .font(DirectionBFont.monoEyebrow)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 12)
+                    DatePicker(
+                        "Date & Time",
+                        selection: $occurredAt,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    .tint(DirectionBColor.vermilion)
+                    .accessibilityLabel("Date & Time")
+                    .accessibilityIdentifier("manual-quick-date")
+                }
+                .padding(12)
+            }
+            .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+
+            Text("Saved directly to your local ledger — great for cash or split expenses.")
                 .font(DirectionBFont.caption)
                 .foregroundStyle(DirectionBColor.inkMuted)
                 .padding(.horizontal, 4)
         }
+    }
+
+    private var amountHeroCard: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 2) {
+                quickDirectionPill(.debit, title: "Outflow (−)")
+                quickDirectionPill(.credit, title: "Inflow (+)")
+            }
+            .padding(3)
+            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+
+            HStack(alignment: .center, spacing: 8) {
+                Text(currencySymbol)
+                    .font(DirectionBFont.tabularMono(.title2, weight: .medium))
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .accessibilityHidden(true)
+
+                TextField("0.00", text: $amountText)
+                    .keyboardType(.decimalPad)
+                    .font(DirectionBFont.heroFigure)
+                    .foregroundStyle(
+                        direction == .credit ? DirectionBColor.green : DirectionBColor.inkPrimary
+                    )
+                    .focused($isAmountFocused)
+                    .accessibilityLabel("Amount")
+                    .accessibilityIdentifier("manual-quick-amount")
+
+                currencyMenuPill
+            }
+            .padding(.horizontal, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
+    }
+
+    private var currencyMenuPill: some View {
+        Menu {
+            ForEach(PrimaryCurrencySettings.supportedCodes, id: \.self) { code in
+                Button {
+                    currencyCode = code
+                } label: {
+                    if code == currencyCode {
+                        Label(code, systemImage: "checkmark")
+                    } else {
+                        Text(code)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(currencyCode)
+                Text("▾")
+                    .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .font(DirectionBFont.monoBadge)
+            .foregroundStyle(DirectionBColor.inkPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+        }
+        .directionBSingleLineReadout()
+        .accessibilityLabel("Currency")
+        .accessibilityValue(currencyCode)
+        .accessibilityIdentifier("manual-quick-currency")
     }
 
     private func quickDirectionPill(_ target: TransactionDirection, title: String) -> some View {
@@ -223,9 +249,13 @@ struct ManualAlertImportView: View {
         } label: {
             Text(title)
                 .font(DirectionBFont.monoBadge)
-                .foregroundStyle(selected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .foregroundStyle(
+                    selected
+                        ? (target == .debit ? DirectionBColor.vermilion : DirectionBColor.green)
+                        : DirectionBColor.inkMuted
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .background {
                     if selected {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -234,6 +264,8 @@ struct ManualAlertImportView: View {
                 }
         }
         .buttonStyle(.plain)
+        .directionBSingleLineReadout()
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("manual-quick-direction-\(target.rawValue)")
     }
 

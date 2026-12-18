@@ -1,15 +1,11 @@
-import AppIntents
 import Foundation
 import SwiftData
 import SwiftUI
-import UIKit
 
 struct AutomationSetupView: View {
     let capabilities: ShortcutPlatformCapabilities
 
     @Query private var shortcutAlerts: [InboxAlert]
-    @State private var copiedSample = false
-    @State private var copyResetTask: Task<Void, Never>?
 
     init(capabilities: ShortcutPlatformCapabilities = .current) {
         self.capabilities = capabilities
@@ -41,67 +37,32 @@ struct AutomationSetupView: View {
                     )
                 }
 
-                sectionCard("OPEN SHORTCUTS") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ShortcutsLink()
-                            .shortcutsLinkStyle(.automaticOutline)
+                if let shortcutsURL = URL(string: "shortcuts://") {
+                    sectionCard("OPEN SHORTCUTS") {
+                        Link(destination: shortcutsURL) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Apple Shortcuts")
+                                        .font(DirectionBFont.bodyMedium)
+                                        .foregroundStyle(DirectionBColor.inkPrimary)
+                                    Text("Manage or edit your personal automations anytime")
+                                        .font(DirectionBFont.caption)
+                                        .foregroundStyle(DirectionBColor.inkMuted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if let shortcutsURL = URL(string: "shortcuts://") {
-                            Link(destination: shortcutsURL) {
-                                Label("Launch Shortcuts ↗", systemImage: "arrow.up.forward.app")
+                                Text("Open ↗")
                                     .font(DirectionBFont.monoSmall)
                                     .foregroundStyle(DirectionBColor.vermilion)
+                                    .directionBSingleLineReadout()
                             }
-                        }
-                    }
-                    .padding(14)
-                }
-
-                sectionCard("SYNTHETIC TEST ALERT") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(ManualAlertImportView.sample)
-                            .font(DirectionBFont.monoToken)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                            .textSelection(.enabled)
-
-                        Button {
-                            copySampleAlert()
-                        } label: {
-                            Label(
-                                copiedSample ? "Copied" : "Copy Sample",
-                                systemImage: copiedSample ? "checkmark" : "doc.on.doc"
-                            )
-                            .font(DirectionBFont.monoSmall)
-                            .foregroundStyle(
-                                copiedSample ? DirectionBColor.green : DirectionBColor.inkPrimary
-                            )
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                copiedSample ? DirectionBColor.greenSoft : DirectionBColor.surfaceRecessed,
-                                in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                                    .strokeBorder(
-                                        copiedSample ? DirectionBColor.green.opacity(0.35) : DirectionBColor.rule,
-                                        lineWidth: DirectionBRadius.hairline
-                                    )
-                            )
+                            .padding(14)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("automation-copy-sample-button")
-
-                        Text(
-                            "Paste this synthetic alert into a test message to verify a Shortcuts "
-                                + "automation end-to-end. "
-                                + "Never place a real account alert in screenshots, issues, or source control."
-                        )
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("automation-open-shortcuts-button")
                     }
-                    .padding(14)
                 }
             }
             .padding(16)
@@ -109,21 +70,6 @@ struct AutomationSetupView: View {
         .directionBCanvas()
         .navigationTitle("Automation Setup")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            copyResetTask?.cancel()
-            copyResetTask = nil
-        }
-    }
-
-    private func copySampleAlert() {
-        UIPasteboard.general.string = ManualAlertImportView.sample
-        copiedSample = true
-        copyResetTask?.cancel()
-        copyResetTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            copiedSample = false
-        }
     }
 
     private func sectionCard<Content: View>(

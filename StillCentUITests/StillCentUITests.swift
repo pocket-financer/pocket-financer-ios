@@ -31,12 +31,12 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(app.buttons["review-field-switch-account"].exists)
         XCTAssertTrue(app.buttons["review-field-switch-merchant"].exists)
 
-        // Verify "Processing details" link leads to "What Happened"
+        // Verify "Processing details" link leads to "Processing Details"
         let processingLink = app.buttons["open-processing-details"]
         XCTAssertTrue(waitForHittable(processingLink, timeout: 5))
         processingLink.tap()
 
-        XCTAssertTrue(app.navigationBars["What Happened"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Processing Details"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["review-outcome"].waitForExistence(timeout: 5))
 
         let backButton = app.navigationBars.buttons.element(boundBy: 0)
@@ -226,7 +226,7 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(settingsTab, timeout: 10))
         settingsTab.tap()
 
-        XCTAssertTrue(app.staticTexts["CURRENCY & APPEARANCE"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["GENERAL"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["settings-appearance-auto"].exists)
         let darkAppearanceButton = app.buttons["settings-appearance-dark"]
         XCTAssertTrue(waitForHittable(darkAppearanceButton, timeout: 5))
@@ -235,7 +235,7 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(autoAppearanceButton, timeout: 5))
         autoAppearanceButton.tap()
 
-        XCTAssertTrue(reveal(app.staticTexts["ALERT PROCESSING & SHORTCUTS"], in: app))
+        XCTAssertTrue(reveal(app.staticTexts["AUTOMATIONS & SYNC"], in: app))
         let manualModeButton = app.buttons["settings-processing-mode-manual"]
         let dailyModeButton = app.buttons["settings-processing-mode-daily_prompt"]
         let instantModeButton = app.buttons["settings-processing-mode-instant"]
@@ -252,6 +252,14 @@ final class StillCentUITests: XCTestCase {
         manualModeButton.tap()
         XCTAssertTrue(app.datePickers["settings-daily-prompt-time-picker"].waitForNonExistence(timeout: 5))
 
+        let eraseButton = app.buttons["erase-all-data"]
+        XCTAssertTrue(scrollToHittable(eraseButton, in: app))
+
+        let diagnosticsLink = app.buttons["settings-diagnostics-toggle"]
+        XCTAssertTrue(scrollToHittable(diagnosticsLink, in: app))
+        diagnosticsLink.tap()
+
+        XCTAssertTrue(app.navigationBars["Diagnostics & Processing"].waitForExistence(timeout: 8))
         let strictToggle = app.switches["settings-strict-span-coordinates"]
         XCTAssertTrue(scrollToHittable(strictToggle, in: app))
         XCTAssertEqual(strictToggle.value as? String, "0")
@@ -262,14 +270,8 @@ final class StillCentUITests: XCTestCase {
         strictTarget.tap()
         XCTAssertEqual(strictToggle.value as? String, "0")
 
-        let eraseButton = app.buttons["erase-all-data"]
-        XCTAssertTrue(scrollToHittable(eraseButton, in: app))
-
-        let diagnosticsToggle = app.buttons["settings-diagnostics-toggle"]
-        XCTAssertTrue(scrollToHittable(diagnosticsToggle, in: app))
-        XCTAssertFalse(app.staticTexts["Local Inbox Diagnostics"].exists)
-        diagnosticsToggle.tap()
-        XCTAssertTrue(reveal(app.staticTexts["Local Inbox Diagnostics"], in: app))
+        XCTAssertTrue(reveal(app.staticTexts["LOCAL INBOX COUNTERS"], in: app))
+        XCTAssertTrue(reveal(app.buttons["retry-saved-alerts"], in: app))
     }
 
     @MainActor
@@ -369,6 +371,11 @@ final class StillCentUITests: XCTestCase {
     @MainActor
     func testManualEntrySheetOpensDirectlyWithoutPasteAlertAndSavesTransaction() throws {
         let app = launchResetApp(completedOnboarding: true, confirmedCurrency: "INR")
+        // Verify idle Home hides Sync toolbar button and surfaces Day-1 Get Started card.
+        XCTAssertTrue(app.buttons["home-import-alert-button"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["home-sync-button"].exists)
+        XCTAssertTrue(reveal(app.descendants(matching: .any)["home-get-started-card"], in: app))
+
         let transactionsTab = app.tabBars.buttons["Transactions"]
         XCTAssertTrue(waitForHittable(transactionsTab, timeout: 15))
         transactionsTab.tap()
@@ -378,7 +385,7 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(importButton, timeout: 10))
         importButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Manual Entry"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Add Transaction"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["manual-sheet-mode-paste_alert"].exists)
         XCTAssertFalse(app.textViews["manual-body"].exists)
 
@@ -386,6 +393,7 @@ final class StillCentUITests: XCTestCase {
         let accountMenu = app.buttons["manual-quick-account"]
         XCTAssertTrue(accountLabel.waitForExistence(timeout: 5))
         XCTAssertTrue(accountMenu.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.datePickers["manual-quick-date"].waitForExistence(timeout: 5))
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "manual-entry-sheet"
@@ -417,13 +425,14 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(saveButton.isEnabled, "Save should enable once a valid amount is entered")
         saveButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Manual Entry"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Add Transaction"].waitForNonExistence(timeout: 10))
         let savedRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Manual Entry")
         ).firstMatch
         XCTAssertTrue(waitForHittable(savedRow, timeout: 10))
         savedRow.tap()
 
+        XCTAssertTrue(app.navigationBars["Receipt"].waitForExistence(timeout: 10))
         let editButton = app.buttons["receipt-edit-button"]
         XCTAssertTrue(waitForHittable(editButton, timeout: 10))
         editButton.tap()
@@ -489,15 +498,16 @@ final class StillCentUITests: XCTestCase {
     @MainActor
     private func assignWordChip(in app: XCUIApplication, fieldSwitchID: String, tokenText: String) {
         let fieldSwitch = app.buttons[fieldSwitchID]
-        let fieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
-        let assigningLabel = app.staticTexts["Assigning: \(fieldName)"]
+        let rawFieldName = fieldSwitchID.replacingOccurrences(of: "review-field-switch-", with: "")
+        let fieldName = rawFieldName == "merchant" ? "counterparty" : rawFieldName
+        let editingLabel = app.staticTexts["Editing: \(fieldName)"]
 
         XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 5))
         fieldSwitch.tap()
-        if !assigningLabel.waitForExistence(timeout: 3) {
+        if !editingLabel.waitForExistence(timeout: 3) {
             XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
             fieldSwitch.tap()
-            XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+            XCTAssertTrue(editingLabel.waitForExistence(timeout: 3))
         }
 
         let wordChip = app.buttons.matching(
@@ -507,10 +517,10 @@ final class StillCentUITests: XCTestCase {
         wordChip.tap()
 
         if !waitForFieldAssigned(fieldSwitch, timeout: 5.0) {
-            if !assigningLabel.exists {
+            if !editingLabel.exists {
                 XCTAssertTrue(waitForHittable(fieldSwitch, timeout: 3))
                 fieldSwitch.tap()
-                XCTAssertTrue(assigningLabel.waitForExistence(timeout: 3))
+                XCTAssertTrue(editingLabel.waitForExistence(timeout: 3))
             }
             XCTAssertTrue(scrollToHittable(wordChip, in: app, maximumSwipes: 4))
             wordChip.tap()
@@ -540,7 +550,7 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(continueButton, timeout: 5))
         continueButton.tap()
 
-        XCTAssertTrue(app.staticTexts["Understand alerts locally"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Smart, completely on-device"].waitForExistence(timeout: 8))
         XCTAssertTrue(waitForHittable(continueButton, timeout: 5))
         continueButton.tap()
 
@@ -549,7 +559,7 @@ final class StillCentUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(continueButton, timeout: 5))
         continueButton.tap()
 
-        XCTAssertTrue(app.staticTexts["Connect with Shortcuts"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Turn on automatic capture"].waitForExistence(timeout: 8))
         let finishButton = app.buttons["onboarding-finish"]
         XCTAssertTrue(waitForHittable(finishButton, timeout: 5))
         finishButton.tap()

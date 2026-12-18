@@ -36,9 +36,9 @@ struct LiveEngineInspectorSheet: View {
                     statusHeaderRow
 
                     if let active = liveEngine.activeAlert {
+                        progressSummaryCard(active)
                         sourceAlertCard(active)
                         pipelineCard(activeStage: active.stage)
-                        honestPlatformCard
                         stopButton
                     } else {
                         idleCard
@@ -47,7 +47,7 @@ struct LiveEngineInspectorSheet: View {
                 .padding(16)
             }
             .directionBCanvas()
-            .navigationTitle("Live Engine")
+            .navigationTitle("Syncing Alerts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -55,7 +55,7 @@ struct LiveEngineInspectorSheet: View {
                         liveEngine.dismissInspector()
                         dismiss()
                     }
-                    .accessibilityLabel("Close Live Engine Inspector")
+                    .accessibilityLabel("Close Syncing Alerts")
                     .accessibilityIdentifier("live-engine-close-button")
                 }
             }
@@ -77,11 +77,51 @@ struct LiveEngineInspectorSheet: View {
                     .accessibilityHidden(true)
             }
 
-            Text("ON-DEVICE ENGINE · APPLE FOUNDATION MODELS")
+            Text("ON-DEVICE · APPLE INTELLIGENCE")
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
         }
         .padding(.horizontal, 2)
+    }
+
+    private func progressSummaryCard(_ active: LiveEngineActiveAlert) -> some View {
+        let total = max(1, active.alertTotal)
+        let currentIndex = min(max(1, active.alertIndex), total)
+        let stageFraction = (Double(active.stage.rawValue) + 0.5) / Double(LiveEngineStage.allCases.count)
+        let progress = min(1.0, max(0.05, (Double(currentIndex - 1) + stageFraction) / Double(total)))
+        let percent = Int((progress * 100).rounded())
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Reading alert \(currentIndex) of \(total)")
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text("\(percent)%")
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .directionBSingleLineReadout()
+            }
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DirectionBColor.surfaceRecessed)
+                    Capsule()
+                        .fill(DirectionBColor.vermilion)
+                        .frame(width: max(proxy.size.width * 0.06, proxy.size.width * progress))
+                }
+            }
+            .frame(height: 6)
+
+            Text(currentStepDescription(for: active.stage))
+                .font(DirectionBFont.caption)
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .directionBCard(padding: 14, cornerRadius: DirectionBRadius.row)
     }
 
     private func sourceAlertCard(_ active: LiveEngineActiveAlert) -> some View {
@@ -117,10 +157,10 @@ struct LiveEngineInspectorSheet: View {
                 let status = stageStatus(stage: stage, activeStage: activeStage)
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(stage.title)
+                        Text(stageTitle(for: stage))
                             .font(DirectionBFont.bodyMedium)
                             .foregroundStyle(DirectionBColor.inkPrimary)
-                        Text(stage.description)
+                        Text(stageDetail(for: stage))
                             .font(DirectionBFont.caption)
                             .foregroundStyle(DirectionBColor.inkMuted)
                     }
@@ -143,24 +183,11 @@ struct LiveEngineInspectorSheet: View {
         .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
     }
 
-    private var honestPlatformCard: some View {
-        Text(
-            "iOS runs Apple Foundation Models via structured generation — per-token telemetry is not exposed "
-                + "by the OS, so iOS displays clean stage transitions and final grounded verification."
-        )
-        .font(DirectionBFont.caption)
-        .foregroundStyle(DirectionBColor.inkMuted)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .directionBRecessed(cornerRadius: DirectionBRadius.row)
-    }
-
     private var stopButton: some View {
         Button {
             liveEngine.stopActiveProcessing()
         } label: {
-            Text(liveEngine.isStopping ? "Stopping Active Processing…" : "Stop Active Processing")
+            Text(liveEngine.isStopping ? "Stopping Sync…" : "Stop Sync")
                 .font(DirectionBFont.monoSmall)
                 .foregroundStyle(DirectionBColor.vermilion)
                 .frame(maxWidth: .infinity)
@@ -182,10 +209,10 @@ struct LiveEngineInspectorSheet: View {
 
     private var idleCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Engine Idle")
+            Text("Sync Complete")
                 .font(DirectionBFont.cardTitle)
                 .foregroundStyle(DirectionBColor.inkPrimary)
-            Text("All saved alerts have finished local on-device processing.")
+            Text("All saved alerts have finished processing on this iPhone.")
                 .font(DirectionBFont.body)
                 .foregroundStyle(DirectionBColor.inkMuted)
             Button {
@@ -206,6 +233,45 @@ struct LiveEngineInspectorSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .directionBCard(padding: 16, cornerRadius: DirectionBRadius.card)
+    }
+
+    private func stageTitle(for stage: LiveEngineStage) -> String {
+        switch stage {
+        case .prefilter:
+            "1 · Prefilter"
+        case .localContext:
+            "2 · Local Extraction"
+        case .groundedSelection:
+            "3 · Verification"
+        case .encryptedPersistence:
+            "4 · Encrypted Save"
+        }
+    }
+
+    private func stageDetail(for stage: LiveEngineStage) -> String {
+        switch stage {
+        case .prefilter:
+            "Checking message format and payment signals"
+        case .localContext:
+            "Reading amount, counterparty, and account with Apple Intelligence"
+        case .groundedSelection:
+            "Checking extracted details against the original alert"
+        case .encryptedPersistence:
+            "Saving securely to your local ledger"
+        }
+    }
+
+    private func currentStepDescription(for stage: LiveEngineStage) -> String {
+        switch stage {
+        case .prefilter:
+            "Checking alert details on this iPhone…"
+        case .localContext:
+            "Reading counterparty, amount, and account on this iPhone…"
+        case .groundedSelection:
+            "Verifying details against the original alert…"
+        case .encryptedPersistence:
+            "Saving transaction to your local ledger…"
+        }
     }
 
     private func stageStatus(

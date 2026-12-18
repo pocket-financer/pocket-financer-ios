@@ -57,12 +57,15 @@ struct VerifiedLedgerReceiptSheet: View {
                 heroCard
                 metadataCard
                 localEvidenceSection
+                if let sourceAlert {
+                    processingAuditCard(for: sourceAlert)
+                }
                 deleteButton
             }
             .padding(16)
         }
         .directionBCanvas()
-        .navigationTitle(transaction.reviewState == .confirmed ? "Verified Receipt" : "Ledger Receipt")
+        .navigationTitle("Receipt")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isEmbeddedInNavigationStack {
@@ -92,7 +95,7 @@ struct VerifiedLedgerReceiptSheet: View {
                 deleteTransaction()
             }
         } message: {
-            Text("Its source alert remains locally available for review.")
+            Text("The original alert stays saved on this iPhone if you want to review it later.")
         }
         .alert(
             "Transaction Not Deleted",
@@ -112,7 +115,7 @@ struct VerifiedLedgerReceiptSheet: View {
         let signedUnits = isCredit ? Decimal(transaction.amountMinorUnits) : -Decimal(transaction.amountMinorUnits)
 
         return VStack(spacing: 6) {
-            Text(isCredit ? "CREDIT · INFLOW" : "DEBIT · OUTFLOW")
+            Text(isCredit ? "INFLOW · CREDIT" : "OUTFLOW · DEBIT")
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
 
@@ -132,6 +135,19 @@ struct VerifiedLedgerReceiptSheet: View {
                 .font(DirectionBFont.bodyMedium)
                 .foregroundStyle(DirectionBColor.inkPrimary)
                 .padding(.top, 2)
+
+            if transaction.reviewState == .needsReview {
+                Text("NEEDS CONFIRMATION")
+                    .font(DirectionBFont.monoBadge)
+                    .foregroundStyle(DirectionBColor.amber)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        DirectionBColor.amberSoft,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .directionBCard(padding: 18, cornerRadius: DirectionBRadius.card)
@@ -139,10 +155,6 @@ struct VerifiedLedgerReceiptSheet: View {
 
     private var metadataCard: some View {
         let formattedTimestamp = formattedOccurredAt(transaction.occurredAt)
-        let auditText =
-            transaction.isEdited
-            ? "Edited · Grounded audit"
-            : "\(transaction.parserName) · On-device"
 
         return VStack(spacing: 0) {
             metadataRow(
@@ -152,43 +164,96 @@ struct VerifiedLedgerReceiptSheet: View {
             )
             DirectionBHairlineRule()
             metadataRow(
-                label: "Timestamp",
+                label: "Date & Time",
                 value: formattedTimestamp,
                 valueColor: DirectionBColor.inkPrimary
             )
             DirectionBHairlineRule()
             metadataRow(
-                label: "Extraction",
-                value: auditText,
-                valueColor: DirectionBColor.green
+                label: "Captured via",
+                value: capturedViaSummary,
+                valueColor: isManualEntry ? DirectionBColor.inkPrimary : DirectionBColor.green
             )
-
-            if let sourceAlert {
-                DirectionBHairlineRule()
-                NavigationLink {
-                    AlertProcessingDetailView(alert: sourceAlert, transaction: transaction)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text("Audit Trail")
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                        Spacer(minLength: 8)
-                        HStack(spacing: 4) {
-                            Text("Processing details")
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .font(DirectionBFont.monoEyebrow)
-                        .foregroundStyle(DirectionBColor.vermilion)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
         }
         .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+    }
+
+    private var isManualEntry: Bool {
+        let primaryChannel =
+            linkedAlerts.first(where: \.isPrimary)?.sourceChannel
+            ?? linkedAlerts.first?.sourceChannel
+            ?? sourceAlert?.sourceChannel
+        return primaryChannel == .manual || transaction.parserName == "manual_entry"
+    }
+
+    private var capturedViaSummary: String {
+        let primaryLinked = linkedAlerts.first(where: \.isPrimary) ?? linkedAlerts.first
+        let channel: AlertSourceChannel = {
+            if let linkedChannel = primaryLinked?.sourceChannel {
+                return linkedChannel
+            }
+            if let alertChannel = sourceAlert?.sourceChannel {
+                return alertChannel
+            }
+            if transaction.parserName == "manual_entry" {
+                return .manual
+            }
+            if transaction.parserName == "apple_wallet_deterministic" {
+                return .walletTap
+            }
+            return .sms
+        }()
+
+        let rawApp = primaryLinked?.sourceApplication ?? sourceAlert?.sourceApplication ?? ""
+        let trimmedApp = rawApp.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let baseLabel: String
+        switch channel {
+        case .walletTap:
+            baseLabel = "Apple Pay"
+        case .appNotification:
+            baseLabel = trimmedApp.isEmpty ? "App Notification" : "\(trimmedApp) Notification"
+        case .emailNotification:
+            baseLabel = trimmedApp.isEmpty ? "Email Alert" : "\(trimmedApp) Email"
+        case .sms:
+            baseLabel = "Bank SMS"
+        case .manual:
+            baseLabel = "Manual entry"
+        }
+
+        if linkedAlerts.count > 1 {
+            let suffix = transaction.isEdited ? " · Edited" : ""
+            return "\(baseLabel) +\(linkedAlerts.count - 1)\(suffix)"
+        }
+        if transaction.isEdited {
+            return "\(baseLabel) · Edited"
+        }
+        if channel == .manual {
+            return baseLabel
+        }
+        return "\(baseLabel) · On-device"
+    }
+
+    private func processingAuditCard(for alert: InboxAlert) -> some View {
+        NavigationLink {
+            AlertProcessingDetailView(alert: alert, transaction: transaction)
+        } label: {
+            HStack(spacing: 8) {
+                Text("Processing & Audit Details")
+                    .font(DirectionBFont.caption.weight(.medium))
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
+        .accessibilityIdentifier("open-processing-details")
     }
 
     private func metadataRow(label: String, value: String, valueColor: Color) -> some View {
@@ -211,8 +276,8 @@ struct VerifiedLedgerReceiptSheet: View {
             let count = linkedAlerts.count
             Text(
                 count > 1
-                    ? "MULTI-SOURCE LOCAL EVIDENCE (\(count))"
-                    : "SOURCE ALERT · LOCAL EVIDENCE"
+                    ? "ORIGINAL ALERTS (\(count))"
+                    : "ORIGINAL ALERT"
             )
             .font(DirectionBFont.monoEyebrow)
             .foregroundStyle(DirectionBColor.inkMuted)
@@ -281,7 +346,7 @@ struct VerifiedLedgerReceiptSheet: View {
 
             DirectionBHairlineRule()
 
-            Text(rawBody.isEmpty ? "Source alert evidence is unavailable." : rawBody)
+            Text(emptyBodyPlaceholder(for: channel, rawBody: rawBody))
                 .font(DirectionBFont.monoToken)
                 .foregroundStyle(rawBody.isEmpty ? DirectionBColor.inkMuted : DirectionBColor.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -290,6 +355,14 @@ struct VerifiedLedgerReceiptSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+    }
+
+    private func emptyBodyPlaceholder(for channel: AlertSourceChannel, rawBody: String) -> String {
+        guard rawBody.isEmpty else { return rawBody }
+        if channel == .manual || transaction.parserName == "manual_entry" {
+            return "Added manually — no original alert."
+        }
+        return "Original alert text is unavailable."
     }
 
     private var deleteButton: some View {

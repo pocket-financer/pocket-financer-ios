@@ -51,7 +51,7 @@ struct UnifiedGroundedEditorSheet: View {
             if loading {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("Loading saved alert…")
+                    Text("Loading alert…")
                         .font(DirectionBFont.body)
                         .foregroundStyle(DirectionBColor.inkMuted)
                 }
@@ -110,9 +110,18 @@ struct UnifiedGroundedEditorSheet: View {
     private var navigationTitleText: String {
         switch entryPoint {
         case .review:
-            return "Grounded Review"
+            return "Confirm Transaction"
         case .edit(let transaction, _, _, _):
             return transaction.reviewState == .needsReview ? "Confirm Transaction" : "Edit Transaction"
+        }
+    }
+
+    private var isConfirmMode: Bool {
+        switch entryPoint {
+        case .review:
+            return true
+        case .edit(let transaction, _, _, _):
+            return transaction.reviewState == .needsReview
         }
     }
 
@@ -143,7 +152,7 @@ struct UnifiedGroundedEditorSheet: View {
     private func editorScrollBody(_ currentDraft: GroundedEditorDraft) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                contextBanner
+                contextBanner(hasSourceTokens: currentDraft.hasSourceTokens)
                 if let details = reviewDetails,
                     !details.duplicateMatches.isEmpty,
                     !dismissedMergeBanner,
@@ -164,12 +173,12 @@ struct UnifiedGroundedEditorSheet: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private var contextBanner: some View {
+    private func contextBanner(hasSourceTokens: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(isEditMode ? "EDIT GROUNDED FIELDS" : "GROUNDED WORD REVIEW")
+                Text(isConfirmMode ? "QUICK CHECK" : "EDIT TRANSACTION")
                     .font(DirectionBFont.monoEyebrow)
-                    .foregroundStyle(DirectionBColor.vermilion)
+                    .foregroundStyle(isConfirmMode ? DirectionBColor.vermilion : DirectionBColor.inkMuted)
 
                 Spacer(minLength: 8)
 
@@ -180,14 +189,9 @@ struct UnifiedGroundedEditorSheet: View {
             }
 
             if case .review = entryPoint {
-                let reasonText = reviewReasonSummary
-                let label = Text("Why review: ")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                let reason = Text(reasonText)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                Text("\(label)\(reason)")
+                Text(reviewReasonSummary)
                     .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let resolvedSourceAlert {
@@ -200,7 +204,7 @@ struct UnifiedGroundedEditorSheet: View {
                                 .font(.system(size: 10, weight: .semibold))
                         }
                         .font(DirectionBFont.monoEyebrow)
-                        .foregroundStyle(DirectionBColor.vermilion)
+                        .foregroundStyle(DirectionBColor.inkMuted)
                     }
                     .accessibilityIdentifier("open-processing-details")
                 }
@@ -208,13 +212,17 @@ struct UnifiedGroundedEditorSheet: View {
                 if transaction.reviewState == .needsReview {
                     Text(transaction.ownerReviewReason)
                         .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.vermilion)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Select a field below and tap words in the source alert to update this saved transaction.")
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        hasSourceTokens
+                            ? "Select a detail below, then tap words in the alert or type a custom value."
+                            : "Update the details below to edit this saved transaction."
+                    )
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -224,19 +232,19 @@ struct UnifiedGroundedEditorSheet: View {
     }
 
     private var reviewReasonSummary: String {
-        guard let details = reviewDetails else { return "Confirm extracted details locally." }
+        guard let details = reviewDetails else { return "Double-check the details below before saving to your ledger." }
         if details.duplicateStatus == "possible_delayed_duplicate" {
-            return "Possible delayed cross-channel match — merge or keep separate."
+            return "Matches a recent transaction from another source — merge them or save separately."
         }
         if details.duplicateStatus == "possible_duplicate"
             || details.reasonCodes.contains("duplicate_possible")
         {
-            return "Possible duplicate within 5 minutes."
+            return "Matches a transaction saved within the last 5 minutes."
         }
         if let firstCode = details.reasonCodes.first {
             return AlertProcessingDiagnostics.presentation(for: firstCode).title
         }
-        return "Confirm or ground fields in the source alert."
+        return "Double-check the details below before saving to your ledger."
     }
 
     @ViewBuilder
@@ -326,7 +334,7 @@ struct UnifiedGroundedEditorSheet: View {
 
     private func fieldSelectorSection(_ currentDraft: GroundedEditorDraft) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("1 · SELECT FIELD TO ASSIGN")
+            Text("1 · SELECT A DETAIL TO FIX")
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
 
@@ -370,7 +378,7 @@ struct UnifiedGroundedEditorSheet: View {
 
             if currentDraft.activeField == .direction {
                 HStack(spacing: 8) {
-                    Text("Tap wording below or set:")
+                    Text(currentDraft.hasSourceTokens ? "Tap wording below or choose:" : "Choose direction:")
                         .font(DirectionBFont.monoEyebrow)
                         .foregroundStyle(DirectionBColor.inkMuted)
 
@@ -433,13 +441,13 @@ struct UnifiedGroundedEditorSheet: View {
     private func sourceWordChipsSection(_ currentDraft: GroundedEditorDraft) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("2 · TAP WORDS IN SOURCE ALERT")
+                Text("2 · TAP WORDS IN THE ALERT")
                     .font(DirectionBFont.monoEyebrow)
                     .foregroundStyle(DirectionBColor.inkMuted)
 
                 Spacer(minLength: 8)
 
-                Text("Assigning: \(currentDraft.activeField.title.lowercased())")
+                Text("Editing: \(currentDraft.activeField.title.lowercased())")
                     .font(DirectionBFont.monoEyebrow)
                     .foregroundStyle(color(for: currentDraft.activeField))
             }
@@ -502,7 +510,7 @@ struct UnifiedGroundedEditorSheet: View {
                 draft?.isManualFallbackExpanded.toggle()
             } label: {
                 HStack(spacing: 8) {
-                    Text("Type custom value / Pick saved account")
+                    Text("Type custom value or pick saved account")
                         .font(DirectionBFont.monoSmall)
                         .foregroundStyle(DirectionBColor.inkMuted)
                     Spacer(minLength: 8)
@@ -774,7 +782,7 @@ struct UnifiedGroundedEditorSheet: View {
                 Button {
                     submitEdit(currentDraft)
                 } label: {
-                    Text(transaction.reviewState == .needsReview ? "Confirm & Save" : "Save Corrections")
+                    Text(transaction.reviewState == .needsReview ? "Confirm & Save" : "Save Changes")
                         .font(DirectionBFont.caption.weight(.semibold))
                         .foregroundStyle(isEditReady ? DirectionBColor.canvas : DirectionBColor.inkMuted)
                         .frame(maxWidth: .infinity)
@@ -812,7 +820,7 @@ struct UnifiedGroundedEditorSheet: View {
                 Button {
                     submitReview(currentDraft)
                 } label: {
-                    Text("Save Grounded Entry")
+                    Text("Confirm & Save")
                         .font(DirectionBFont.caption.weight(.semibold))
                         .foregroundStyle(isReviewReady ? DirectionBColor.canvas : DirectionBColor.inkMuted)
                         .frame(maxWidth: .infinity)
@@ -839,7 +847,7 @@ struct UnifiedGroundedEditorSheet: View {
 
     private var unavailableReviewBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("The original alert evidence could not be loaded. You can mark it as not a transaction.")
+            Text("This original alert could not be loaded. You can mark it as not a transaction.")
                 .font(DirectionBFont.body)
                 .foregroundStyle(DirectionBColor.inkMuted)
 
@@ -990,10 +998,10 @@ struct UnifiedGroundedEditorSheet: View {
             } catch {
                 if resolvedBaseReview {
                     errorMessage =
-                        "The grounded entry was saved, but custom edits could not be applied. Please edit it from the ledger."
+                        "The transaction was saved, but custom edits could not be applied. You can edit it from Transactions."
                 } else {
                     errorMessage =
-                        "Could not save this grounded entry. Please verify the selected fields and try again."
+                        "Could not save this transaction. Please check the selected details and try again."
                 }
             }
         }
@@ -1155,9 +1163,9 @@ struct UnifiedGroundedEditorSheet: View {
         case .missingAmount:
             "Enter or tap a valid positive amount."
         case .missingGroundedAmountSpan:
-            "Tap the amount word in the source alert to ground this entry."
+            "Tap the amount in the alert so StillCent can verify it."
         case .missingDirection:
-            "Tap a direction word or choose Debit / Credit."
+            "Tap a direction word in the alert or choose Debit / Credit."
         case .missingMerchant:
             "Tap counterparty words or enter a counterparty name."
         case .missingAccount:
