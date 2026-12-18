@@ -223,6 +223,8 @@ enum AppTab: String, CaseIterable, Identifiable, Sendable {
 private struct MainTabView: View {
     @State private var selectedTab: AppTab = .home
     @State private var timelineJumpDay: HeatmapDayKey?
+    @State private var timelineCounterpartyJump: String?
+    @State private var timelineAccountLabelJump: String?
     @Query private var reviewTransactions: [Transaction]
     @Query private var reviewAlerts: [InboxAlert]
 
@@ -258,11 +260,27 @@ private struct MainTabView: View {
             ) {
                 HomeView(
                     onOpenTimeline: { jumpDay in
+                        timelineCounterpartyJump = nil
+                        timelineAccountLabelJump = nil
                         timelineJumpDay = jumpDay
                         selectedTab = .transactions
                     },
                     onOpenReviewQueue: {
                         timelineJumpDay = nil
+                        timelineCounterpartyJump = nil
+                        timelineAccountLabelJump = nil
+                        selectedTab = .transactions
+                    },
+                    onOpenCounterpartyFilter: { counterparty in
+                        timelineJumpDay = nil
+                        timelineAccountLabelJump = nil
+                        timelineCounterpartyJump = counterparty
+                        selectedTab = .transactions
+                    },
+                    onOpenAccountFilter: { accountLabel in
+                        timelineJumpDay = nil
+                        timelineCounterpartyJump = nil
+                        timelineAccountLabelJump = accountLabel
                         selectedTab = .transactions
                     }
                 )
@@ -273,7 +291,11 @@ private struct MainTabView: View {
                 systemImage: AppTab.transactions.systemImage(isSelected: selectedTab == .transactions),
                 value: .transactions
             ) {
-                TransactionsView(timelineJumpDay: $timelineJumpDay)
+                TransactionsView(
+                    timelineJumpDay: $timelineJumpDay,
+                    timelineCounterpartyJump: $timelineCounterpartyJump,
+                    timelineAccountLabelJump: $timelineAccountLabelJump
+                )
             }
             .badge(reviewCount > 0 ? reviewCount : 0)
 
@@ -290,6 +312,8 @@ private struct MainTabView: View {
         .onChange(of: selectedTab) { _, newTab in
             if newTab != .transactions {
                 timelineJumpDay = nil
+                timelineCounterpartyJump = nil
+                timelineAccountLabelJump = nil
             }
         }
         .accessibilityIdentifier("main-tab-view")

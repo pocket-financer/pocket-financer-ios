@@ -5,16 +5,22 @@ struct MonthlyStatementSheet: View {
     let statement: MonthlyStatementSummary
     let availableCurrencies: [String]
     let onSelectCurrency: ((String) -> Void)?
+    let onSelectCounterparty: ((String) -> Void)?
+    let onSelectAccount: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     init(
         statement: MonthlyStatementSummary,
         availableCurrencies: [String] = [],
-        onSelectCurrency: ((String) -> Void)? = nil
+        onSelectCurrency: ((String) -> Void)? = nil,
+        onSelectCounterparty: ((String) -> Void)? = nil,
+        onSelectAccount: ((String) -> Void)? = nil
     ) {
         self.statement = statement
         self.availableCurrencies = availableCurrencies
         self.onSelectCurrency = onSelectCurrency
+        self.onSelectCounterparty = onSelectCounterparty
+        self.onSelectAccount = onSelectAccount
     }
 
     private var maxMerchantAmount: Decimal {
@@ -145,7 +151,7 @@ struct MonthlyStatementSheet: View {
                 .foregroundStyle(DirectionBColor.inkMuted)
 
             if statement.topOutflowMerchants.isEmpty {
-                Text("No verified outflows recorded in \(statement.fullLabel).")
+                Text("No outflows recorded in \(statement.fullLabel).")
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -153,41 +159,63 @@ struct MonthlyStatementSheet: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(statement.topOutflowMerchants) { item in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                Text(item.merchant)
-                                    .font(DirectionBFont.bodyMedium)
-                                    .foregroundStyle(DirectionBColor.inkPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                Text(
-                                    CashFlowFormatters.signedAmount(
-                                        minorUnits: item.amountMinorUnits,
-                                        currencyCode: statement.currencyCode,
-                                        signed: false
-                                    )
-                                )
-                                .font(DirectionBFont.monoSmall)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                                .directionBSingleLineReadout()
+                        if let onSelectCounterparty {
+                            Button {
+                                dismiss()
+                                onSelectCounterparty(item.merchant)
+                            } label: {
+                                counterpartyRowContent(item, showsDisclosure: true)
                             }
-
-                            GeometryReader { proxy in
-                                let fraction = merchantFraction(item.amountMinorUnits)
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(DirectionBColor.surfaceRecessed)
-                                    Capsule()
-                                        .fill(DirectionBColor.vermilion)
-                                        .frame(width: max(proxy.size.width * 0.08, proxy.size.width * fraction))
-                                }
-                            }
-                            .frame(height: 6)
+                            .buttonStyle(.plain)
+                            .contentShape(Rectangle())
+                        } else {
+                            counterpartyRowContent(item, showsDisclosure: false)
                         }
                     }
                 }
                 .directionBCard(padding: 12, cornerRadius: DirectionBRadius.row)
             }
+        }
+    }
+
+    private func counterpartyRowContent(_ item: MerchantOutflowTotal, showsDisclosure: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(item.merchant)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(
+                    CashFlowFormatters.signedAmount(
+                        minorUnits: item.amountMinorUnits,
+                        currencyCode: statement.currencyCode,
+                        signed: false
+                    )
+                )
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .directionBSingleLineReadout()
+
+                if showsDisclosure {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            GeometryReader { proxy in
+                let fraction = merchantFraction(item.amountMinorUnits)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DirectionBColor.surfaceRecessed)
+                    Capsule()
+                        .fill(DirectionBColor.vermilion)
+                        .frame(width: max(proxy.size.width * 0.08, proxy.size.width * fraction))
+                }
+            }
+            .frame(height: 6)
         }
     }
 
@@ -206,47 +234,18 @@ struct MonthlyStatementSheet: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(statement.accountSplits.enumerated()), id: \.element.id) { index, split in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(split.label)
-                                    .font(DirectionBFont.monoSmall)
-                                    .foregroundStyle(DirectionBColor.inkPrimary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("\(split.transactionCount) \(split.transactionCount == 1 ? "entry" : "entries")")
-                                    .font(DirectionBFont.monoEyebrow)
-                                    .foregroundStyle(DirectionBColor.inkMuted)
+                        if let onSelectAccount {
+                            Button {
+                                dismiss()
+                                onSelectAccount(split.label)
+                            } label: {
+                                accountSplitRowContent(split, showsDisclosure: true)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(
-                                    CashFlowFormatters.signedAmount(
-                                        minorUnits: -split.outflowMinorUnits,
-                                        currencyCode: statement.currencyCode,
-                                        signed: split.outflowMinorUnits > .zero
-                                    )
-                                )
-                                .font(DirectionBFont.monoSmall)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                                .directionBSingleLineReadout()
-
-                                if split.inflowMinorUnits > .zero {
-                                    Text(
-                                        CashFlowFormatters.signedAmount(
-                                            minorUnits: split.inflowMinorUnits,
-                                            currencyCode: statement.currencyCode,
-                                            signed: true
-                                        )
-                                    )
-                                    .font(DirectionBFont.monoEyebrow)
-                                    .foregroundStyle(DirectionBColor.green)
-                                    .directionBSingleLineReadout()
-                                }
-                            }
+                            .buttonStyle(.plain)
+                            .contentShape(Rectangle())
+                        } else {
+                            accountSplitRowContent(split, showsDisclosure: false)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
 
                         if index < statement.accountSplits.count - 1 {
                             DirectionBHairlineRule()
@@ -256,6 +255,57 @@ struct MonthlyStatementSheet: View {
                 .directionBCard(padding: 0, cornerRadius: DirectionBRadius.row)
             }
         }
+    }
+
+    private func accountSplitRowContent(_ split: AccountCashFlowSplit, showsDisclosure: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(split.label)
+                    .font(DirectionBFont.monoSmall)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(split.transactionCount) \(split.transactionCount == 1 ? "transaction" : "transactions")")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(
+                    CashFlowFormatters.signedAmount(
+                        minorUnits: -split.outflowMinorUnits,
+                        currencyCode: statement.currencyCode,
+                        signed: split.outflowMinorUnits > .zero
+                    )
+                )
+                .font(DirectionBFont.monoSmall)
+                .foregroundStyle(DirectionBColor.inkPrimary)
+                .directionBSingleLineReadout()
+
+                if split.inflowMinorUnits > .zero {
+                    Text(
+                        CashFlowFormatters.signedAmount(
+                            minorUnits: split.inflowMinorUnits,
+                            currencyCode: statement.currencyCode,
+                            signed: true
+                        )
+                    )
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.green)
+                    .directionBSingleLineReadout()
+                }
+            }
+
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     private func merchantFraction(_ amount: Decimal) -> CGFloat {

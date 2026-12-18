@@ -67,10 +67,18 @@ final class DirectionBSettingsAndPhase5Tests: XCTestCase {
         XCTAssertEqual(counts.rejected, 1)
         XCTAssertEqual(counts.duplicates, 1)
 
-        let message = SettingsView.retryStatusMessage(
+        let message = DiagnosticsView.retryStatusMessage(
             retried: 2,
             before: StorageDiagnostic(pending: 1, needsReview: 1, imported: 0, rejected: 0, duplicates: 0),
             after: StorageDiagnostic(pending: 0, needsReview: 0, imported: 1, rejected: 1, duplicates: 0)
+        )
+        XCTAssertEqual(
+            message,
+            SettingsView.retryStatusMessage(
+                retried: 2,
+                before: StorageDiagnostic(pending: 1, needsReview: 1, imported: 0, rejected: 0, duplicates: 0),
+                after: StorageDiagnostic(pending: 0, needsReview: 0, imported: 1, rejected: 1, duplicates: 0)
+            )
         )
         XCTAssertTrue(message.contains("Retried 2 saved alerts locally."))
         XCTAssertTrue(message.contains("1 imported."))

@@ -154,13 +154,19 @@ struct HomeView: View {
 
     private let onOpenTimeline: ((HeatmapDayKey?) -> Void)?
     private let onOpenReviewQueue: (() -> Void)?
+    private let onOpenCounterpartyFilter: ((String) -> Void)?
+    private let onOpenAccountFilter: ((String) -> Void)?
 
     init(
         onOpenTimeline: ((HeatmapDayKey?) -> Void)? = nil,
-        onOpenReviewQueue: (() -> Void)? = nil
+        onOpenReviewQueue: (() -> Void)? = nil,
+        onOpenCounterpartyFilter: ((String) -> Void)? = nil,
+        onOpenAccountFilter: ((String) -> Void)? = nil
     ) {
         self.onOpenTimeline = onOpenTimeline
         self.onOpenReviewQueue = onOpenReviewQueue
+        self.onOpenCounterpartyFilter = onOpenCounterpartyFilter
+        self.onOpenAccountFilter = onOpenAccountFilter
     }
 
     private var verifiedTransactions: [Transaction] {
@@ -207,6 +213,14 @@ struct HomeView: View {
         )
     }
 
+    private var hasReceivedShortcutAlert: Bool {
+        alerts.contains { $0.originRawValue == AlertOrigin.shortcut.rawValue }
+    }
+
+    private var showsToolbarSyncButton: Bool {
+        waitingAlertCount > 0 || (liveEngine?.isActive ?? false)
+    }
+
     private var transactionLookup: [UUID: Transaction] {
         Dictionary(uniqueKeysWithValues: verifiedTransactions.map { ($0.id, $0) })
     }
@@ -220,12 +234,6 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    if let active = liveEngine?.activeAlert {
-                        HomeLiveEngineStrip(snapshot: active) {
-                            liveEngine?.presentInspector()
-                        }
-                    }
-
                     if !primaryCurrency.isConfirmed {
                         PrimaryCurrencyConfirmationBanner(
                             selectedCurrency: $selectedPrimaryCurrency,
@@ -241,18 +249,18 @@ struct HomeView: View {
                                 )
                             }
                         }
-                    }
-
-                    if waitingAlertCount > 0 && !(liveEngine?.isActive ?? false) && primaryCurrency.isConfirmed {
+                    } else if let active = liveEngine?.activeAlert {
+                        HomeLiveEngineStrip(snapshot: active) {
+                            liveEngine?.presentInspector()
+                        }
+                    } else if waitingAlertCount > 0 {
                         HomePendingSyncStrip(waitingCount: waitingAlertCount) {
                             syncCoordinator?.startForegroundSync(
                                 context: modelContext,
                                 liveEngine: liveEngine
                             )
                         }
-                    }
-
-                    if let syncNotice = syncCoordinator?.lastSyncNotice, !(liveEngine?.isActive ?? false) {
+                    } else if let syncNotice = syncCoordinator?.lastSyncNotice {
                         HomeSyncNoticeStrip(message: syncNotice) {
                             syncCoordinator?.dismissNotice()
                         }
@@ -309,34 +317,36 @@ struct HomeView: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        handleSyncTap()
-                    } label: {
-                        Label("Sync", systemImage: "arrow.clockwise")
-                            .labelStyle(.titleAndIcon)
-                            .font(DirectionBFont.caption.weight(.medium))
-                            .foregroundStyle(
-                                (liveEngine?.isActive ?? false)
-                                    ? DirectionBColor.vermilion
-                                    : DirectionBColor.inkPrimary
-                            )
+                    if showsToolbarSyncButton {
+                        Button {
+                            handleSyncTap()
+                        } label: {
+                            Label("Sync", systemImage: "arrow.clockwise")
+                                .labelStyle(.titleAndIcon)
+                                .font(DirectionBFont.caption.weight(.medium))
+                                .foregroundStyle(
+                                    (liveEngine?.isActive ?? false)
+                                        ? DirectionBColor.vermilion
+                                        : DirectionBColor.inkPrimary
+                                )
+                        }
+                        .accessibilityLabel(
+                            (liveEngine?.isActive ?? false)
+                                ? "View Active Sync"
+                                : "Sync Waiting Alerts"
+                        )
+                        .accessibilityIdentifier("home-sync-button")
                     }
-                    .accessibilityLabel(
-                        (liveEngine?.isActive ?? false)
-                            ? "Inspect Active Sync"
-                            : "Sync Waiting Alerts"
-                    )
-                    .accessibilityIdentifier("home-sync-button")
 
                     Button {
                         showingManualImport = true
                     } label: {
-                        Label("Alert", systemImage: "plus")
+                        Label("Add", systemImage: "plus")
                             .labelStyle(.titleAndIcon)
                             .font(DirectionBFont.caption.weight(.medium))
                             .foregroundStyle(DirectionBColor.inkPrimary)
                     }
-                    .accessibilityLabel("Import Alert")
+                    .accessibilityLabel("Add Transaction")
                     .accessibilityIdentifier("home-import-alert-button")
                 }
             }
@@ -355,7 +365,9 @@ struct HomeView: View {
                     availableCurrencies: model.availableCurrencies,
                     onSelectCurrency: { code in
                         selectedCurrencyCode = code
-                    }
+                    },
+                    onSelectCounterparty: onOpenCounterpartyFilter,
+                    onSelectAccount: onOpenAccountFilter
                 )
             }
             .sheet(item: $selectedReceiptTransaction) { transaction in
@@ -378,14 +390,14 @@ struct HomeView: View {
         isJumpDisabled: Bool,
         lookup: [UUID: Transaction]
     ) -> some View {
+        let showGetStarted = verifiedTransactions.isEmpty && selectedDay == nil
         let headingText: String
         if let selectedDay {
-            let dayTitle = CashFlowFormatters.dayHeading(
+            headingText = CashFlowFormatters.dayHeading(
                 for: selectedDay,
                 todayKey: model.todayKey,
                 yesterdayKey: model.yesterdayKey
             )
-            headingText = "ENTRIES · \(dayTitle)"
         } else {
             headingText = "RECENT ACTIVITY"
         }
@@ -425,39 +437,146 @@ struct HomeView: View {
             }
             .padding(.horizontal, 2)
 
-            VStack(spacing: 0) {
-                if activityItems.isEmpty {
-                    Text(
-                        selectedDay != nil
-                            ? "No verified entries on this day"
-                            : "No verified entries yet"
-                    )
-                    .font(DirectionBFont.monoSmall)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-                    .accessibilityIdentifier("home-activity-empty")
-                } else {
-                    ForEach(Array(activityItems.enumerated()), id: \.element.id) { index, item in
-                        if let transaction = lookup[item.id] {
-                            Button {
-                                selectedReceiptTransaction = transaction
-                            } label: {
+            if showGetStarted {
+                HomeGetStartedCard(
+                    showsAutomationOption: !hasReceivedShortcutAlert,
+                    onAddFirstEntry: {
+                        showingManualImport = true
+                    }
+                )
+            } else {
+                VStack(spacing: 0) {
+                    if activityItems.isEmpty {
+                        Text(
+                            selectedDay != nil
+                                ? "No transactions on this day"
+                                : "No transactions yet"
+                        )
+                        .font(DirectionBFont.monoSmall)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                        .accessibilityIdentifier("home-activity-empty")
+                    } else {
+                        ForEach(Array(activityItems.enumerated()), id: \.element.id) { index, item in
+                            if let transaction = lookup[item.id] {
+                                Button {
+                                    selectedReceiptTransaction = transaction
+                                } label: {
+                                    HomeActivityRow(item: item, todayKey: model.todayKey)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
                                 HomeActivityRow(item: item, todayKey: model.todayKey)
                             }
-                            .buttonStyle(.plain)
-                        } else {
-                            HomeActivityRow(item: item, todayKey: model.todayKey)
-                        }
 
-                        if index < activityItems.count - 1 {
-                            DirectionBHairlineRule()
+                            if index < activityItems.count - 1 {
+                                DirectionBHairlineRule()
+                            }
                         }
                     }
                 }
+                .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
             }
-            .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
         }
+    }
+}
+
+private struct HomeGetStartedCard: View {
+    let showsAutomationOption: Bool
+    let onAddFirstEntry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("GET STARTED")
+                    .font(DirectionBFont.monoEyebrow)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                Text("Ready for your first transaction")
+                    .font(DirectionBFont.cardTitle)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                Text("Connect Shortcuts for automatic logging, or add an entry manually.")
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            if showsAutomationOption {
+                DirectionBHairlineRule()
+
+                NavigationLink {
+                    AutomationSetupView()
+                } label: {
+                    actionRow(
+                        symbol: "command",
+                        symbolTint: DirectionBColor.vermilion,
+                        symbolBackground: DirectionBColor.vermilionSoft,
+                        title: "Connect Automatic Capture",
+                        subtitle: "Apple Pay, notifications & Bank SMS"
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-get-started-automation-button")
+            }
+
+            DirectionBHairlineRule()
+
+            Button(action: onAddFirstEntry) {
+                actionRow(
+                    symbol: "plus",
+                    symbolTint: DirectionBColor.inkPrimary,
+                    symbolBackground: DirectionBColor.surfaceRecessed,
+                    title: "Add Your First Entry",
+                    subtitle: "Log cash or any spend in seconds"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home-get-started-add-button")
+        }
+        .directionBCard(padding: 0, cornerRadius: DirectionBRadius.card)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-get-started-card")
+    }
+
+    private func actionRow(
+        symbol: String,
+        symbolTint: Color,
+        symbolBackground: Color,
+        title: String,
+        subtitle: String
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(symbolTint)
+                .frame(width: 28, height: 28)
+                .background(
+                    symbolBackground,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(DirectionBFont.bodyMedium)
+                    .foregroundStyle(DirectionBColor.inkPrimary)
+                Text(subtitle)
+                    .font(DirectionBFont.caption)
+                    .foregroundStyle(DirectionBColor.inkMuted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DirectionBColor.inkMuted)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 
@@ -465,17 +584,32 @@ private struct HomeLiveEngineStrip: View {
     let snapshot: LiveEngineActiveAlert
     let onInspect: () -> Void
 
+    private var consumerStageSummary: String {
+        let stepLabel: String
+        switch snapshot.stage {
+        case .prefilter:
+            stepLabel = "Checking details"
+        case .localContext:
+            stepLabel = "Reading alert"
+        case .groundedSelection:
+            stepLabel = "Verifying details"
+        case .encryptedPersistence:
+            stepLabel = "Saving"
+        }
+        return "\(snapshot.alertIndex) of \(snapshot.alertTotal) · \(stepLabel)"
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             PulsingVermilionDot(size: 8)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("Local engine active")
+                Text("Reading alerts on this iPhone")
                     .font(DirectionBFont.bodyMedium)
                     .foregroundStyle(DirectionBColor.inkPrimary)
                     .lineLimit(1)
 
-                Text(snapshot.stageSummary)
+                Text(consumerStageSummary)
                     .font(DirectionBFont.monoEyebrow)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .lineLimit(1)
@@ -483,15 +617,19 @@ private struct HomeLiveEngineStrip: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(action: onInspect) {
-                Text("Inspect →")
-                    .font(DirectionBFont.monoBadge)
-                    .foregroundStyle(DirectionBColor.vermilion)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        DirectionBColor.vermilionSoft,
-                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
-                    )
+                HStack(spacing: 3) {
+                    Text("View")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(DirectionBFont.monoBadge)
+                .foregroundStyle(DirectionBColor.vermilion)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    DirectionBColor.vermilionSoft,
+                    in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                )
             }
             .buttonStyle(.plain)
             .directionBSingleLineReadout()
@@ -518,11 +656,11 @@ private struct HomePendingSyncStrip: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(waitingCount) alert\(waitingCount == 1 ? "" : "s") waiting to sync")
+                Text("\(waitingCount) new alert\(waitingCount == 1 ? "" : "s") ready")
                     .font(DirectionBFont.bodyMedium)
                     .foregroundStyle(DirectionBColor.inkPrimary)
                     .lineLimit(1)
-                Text("Run on-device extraction locally")
+                Text("Tap to update your ledger")
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .lineLimit(2)
@@ -600,10 +738,10 @@ private struct HomeNeedsReviewStrip: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(reviewCount) alert\(reviewCount == 1 ? "" : "s") need\(reviewCount == 1 ? "s" : "") review")
+                    Text("\(reviewCount) transaction\(reviewCount == 1 ? "" : "s") to confirm")
                         .font(DirectionBFont.bodyMedium)
                         .foregroundStyle(DirectionBColor.inkPrimary)
-                    Text("Tap words in source alert to ground fields")
+                    Text("Quick check before they're finalized")
                         .font(DirectionBFont.caption)
                         .foregroundStyle(DirectionBColor.inkMuted)
                         .lineLimit(1)
@@ -683,11 +821,11 @@ private struct PrimaryCurrencyConfirmationBanner: View {
     private var explanation: String {
         if waitingAlertCount > 0 {
             let plural = waitingAlertCount == 1 ? "" : "s"
-            return "Alert processing is paused (\(waitingAlertCount) saved alert\(plural) waiting). "
-                + "Confirm your fallback currency so you can sync waiting alerts locally."
+            return "Alert syncing is paused (\(waitingAlertCount) saved alert\(plural) waiting). "
+                + "Confirm your primary currency so waiting alerts can sync locally."
         }
-        return "Alert processing is paused until you confirm your fallback currency. "
-            + "Explicit currency markers in messages always take priority."
+        return "Alert syncing is paused until you confirm your primary currency. "
+            + "Currencies named in alerts always take priority."
     }
 
     var body: some View {

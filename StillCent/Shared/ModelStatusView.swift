@@ -29,10 +29,10 @@ struct ModelStatusLoadingView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Checking on-device model")
+                Text("Checking Apple Intelligence")
                     .font(DirectionBFont.cardTitle)
                     .foregroundStyle(DirectionBColor.inkPrimary)
-                Text("StillCent remains usable while this check finishes.")
+                Text("StillCent is ready to use while this check finishes.")
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -45,23 +45,48 @@ struct ModelStatusLoadingView: View {
 
 struct ModelStatusView: View {
     let diagnostic: ModelDiagnostic
+    @State private var isTechnicalDetailsExpanded = false
+
+    private var primaryTitle: String {
+        diagnostic.isReady ? "Apple Intelligence Ready" : diagnostic.title
+    }
+
+    private var primaryDetail: String {
+        diagnostic.isReady
+            ? "Automatic alert reading is ready to use on this iPhone."
+            : diagnostic.detail
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: diagnostic.isReady ? "apple.intelligence" : "clock.badge.exclamationmark")
-                .font(.title3)
-                .foregroundStyle(diagnostic.isReady ? DirectionBColor.green : DirectionBColor.amber)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(diagnostic.title)
-                    .font(DirectionBFont.cardTitle)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                Text(diagnostic.detail)
-                    .font(DirectionBFont.caption)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: diagnostic.isReady ? "checkmark" : "clock.badge.exclamationmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(diagnostic.isReady ? DirectionBColor.green : DirectionBColor.amber)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        diagnostic.isReady ? DirectionBColor.greenSoft : DirectionBColor.amberSoft,
+                        in: RoundedRectangle(cornerRadius: DirectionBRadius.chip, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
+                    Text(primaryTitle)
+                        .font(DirectionBFont.cardTitle)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
+                    Text(primaryDetail)
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            DirectionBHairlineRule()
+
+            DisclosureGroup(isExpanded: $isTechnicalDetailsExpanded) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Language and region")
                         .fontWeight(.semibold)
                     ForEach(diagnostic.localeSupportProbes) { probe in
@@ -79,9 +104,16 @@ struct ModelStatusView: View {
                 .font(DirectionBFont.monoEyebrow)
                 .foregroundStyle(DirectionBColor.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            } label: {
+                Text("Technical details")
+                    .font(DirectionBFont.caption.weight(.medium))
+                    .foregroundStyle(DirectionBColor.inkMuted)
             }
+            .tint(DirectionBColor.inkMuted)
+            .accessibilityIdentifier("model-status-technical-details")
         }
-        .accessibilityElement(children: .combine)
     }
 
     private func probeStatus(_ probe: ModelLocaleSupportProbe) -> String {

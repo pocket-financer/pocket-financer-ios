@@ -30,6 +30,8 @@ struct TransactionsView: View {
     private var reconstructedResults: [SmsReconstructedResult]
 
     @Binding private var timelineJumpDay: HeatmapDayKey?
+    @Binding private var timelineCounterpartyJump: String?
+    @Binding private var timelineAccountLabelJump: String?
     @State private var searchText = ""
     @State private var directionFilter: TimelineDirectionFilter = .all
     @State private var selectedAccountFilter: TransactionAccountFilter = .all
@@ -37,8 +39,14 @@ struct TransactionsView: View {
     @State private var selectedReceiptTransaction: Transaction?
     @State private var activeReviewTarget: ReviewSheetTarget?
 
-    init(timelineJumpDay: Binding<HeatmapDayKey?> = .constant(nil)) {
+    init(
+        timelineJumpDay: Binding<HeatmapDayKey?> = .constant(nil),
+        timelineCounterpartyJump: Binding<String?> = .constant(nil),
+        timelineAccountLabelJump: Binding<String?> = .constant(nil)
+    ) {
         _timelineJumpDay = timelineJumpDay
+        _timelineCounterpartyJump = timelineCounterpartyJump
+        _timelineAccountLabelJump = timelineAccountLabelJump
     }
 
     private var accountLabelsByID: [UUID: String] {
@@ -159,12 +167,22 @@ struct TransactionsView: View {
                     Button {
                         showingManualImport = true
                     } label: {
-                        Label("Import", systemImage: "plus")
+                        Label("Add", systemImage: "plus")
                             .labelStyle(.titleAndIcon)
                     }
-                    .accessibilityLabel("Import Alert")
+                    .accessibilityLabel("Add Transaction")
                     .accessibilityIdentifier("import-alert-button")
                 }
+            }
+            .onAppear {
+                applyCounterpartyFilterJumpIfNeeded()
+                applyAccountLabelFilterJumpIfNeeded()
+            }
+            .onChange(of: timelineCounterpartyJump) { _, _ in
+                applyCounterpartyFilterJumpIfNeeded()
+            }
+            .onChange(of: timelineAccountLabelJump) { _, _ in
+                applyAccountLabelFilterJumpIfNeeded()
             }
             .onChange(of: searchText) { _, newValue in
                 if !newValue.isEmpty {
@@ -358,13 +376,13 @@ struct TransactionsView: View {
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
 
-                Text("NEEDS REVIEW (\(totalCount))")
+                Text("NEEDS CONFIRMATION (\(totalCount))")
                     .font(DirectionBFont.monoBadge)
                     .foregroundStyle(DirectionBColor.vermilion)
 
                 Spacer(minLength: 8)
 
-                Text("Tap to ground")
+                Text("Tap to confirm")
                     .font(DirectionBFont.monoEyebrow)
                     .foregroundStyle(DirectionBColor.inkMuted)
             }
@@ -489,7 +507,7 @@ struct TransactionsView: View {
             Text(
                 isFiltered
                     ? "Try clearing your search, direction, or account filter."
-                    : "Use + Import to test a synthetic alert or connect Shortcuts."
+                    : "Transactions appear here automatically once Shortcuts are connected, or tap + Add."
             )
             .font(DirectionBFont.caption)
             .foregroundStyle(DirectionBColor.inkMuted)
@@ -530,6 +548,52 @@ struct TransactionsView: View {
         withAnimation(.easeOut(duration: 0.2)) {
             scrollProxy.scrollTo(targetDay, anchor: .top)
         }
+    }
+
+    private func applyCounterpartyFilterJumpIfNeeded() {
+        guard let raw = timelineCounterpartyJump?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else {
+            if timelineCounterpartyJump != nil {
+                timelineCounterpartyJump = nil
+            }
+            return
+        }
+        timelineJumpDay = nil
+        directionFilter = .all
+        selectedAccountFilter = .all
+        searchText = raw
+        timelineCounterpartyJump = nil
+    }
+
+    private func applyAccountLabelFilterJumpIfNeeded() {
+        guard let raw = timelineAccountLabelJump?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else {
+            if timelineAccountLabelJump != nil {
+                timelineAccountLabelJump = nil
+            }
+            return
+        }
+        timelineJumpDay = nil
+        directionFilter = .all
+        if let matchedAccount = accounts.first(where: {
+            TransactionAccountFilter.displayLabel(for: $0)
+                .localizedCaseInsensitiveCompare(raw) == .orderedSame
+        }) {
+            selectedAccountFilter = .account(matchedAccount.id)
+            searchText = ""
+        } else if raw.localizedCaseInsensitiveCompare("Unassigned") == .orderedSame
+            || raw.localizedCaseInsensitiveCompare("Unknown Account") == .orderedSame
+            || raw.localizedCaseInsensitiveCompare("Cash / Unassigned") == .orderedSame
+        {
+            selectedAccountFilter = .unknown
+            searchText = ""
+        } else {
+            selectedAccountFilter = .all
+            searchText = raw
+        }
+        timelineAccountLabelJump = nil
     }
 
     private func activeReviewCase(for alert: InboxAlert) -> SmsReviewCase? {
@@ -1020,13 +1084,13 @@ extension Transaction {
 
         return switch (merchantNeedsReview, dateNeedsReview) {
         case (true, true):
-            "Model counterparty and date outputs were empty; receipt time was used"
+            "Counterparty and date need confirmation; alert time was used"
         case (true, false):
-            "Model counterparty output was empty"
+            "Counterparty needs confirmation"
         case (false, true):
-            "Model date output was empty; the SMS receipt time was used"
+            "Date needs confirmation; alert time was used"
         case (false, false):
-            "Confirm the extracted details before completing review"
+            "Confirm the details before saving"
         }
     }
 }
@@ -1083,7 +1147,7 @@ private struct LiveProcessingRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(titleText), \(snapshot.stageSummary)")
-        .accessibilityHint("Opens Live Engine Inspector")
+        .accessibilityHint("Opens Syncing Alerts")
         .accessibilityIdentifier("transactions-live-processing-row")
     }
 }
@@ -1108,7 +1172,7 @@ private struct AlertQueueRow: View {
         if let code = alert.lastErrorCode {
             return AlertProcessingDiagnostics.presentation(for: code).title
         }
-        return "Evidence is retained locally"
+        return "Saved on this iPhone"
     }
 
     var body: some View {

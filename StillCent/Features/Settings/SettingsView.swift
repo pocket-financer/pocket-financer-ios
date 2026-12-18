@@ -1,4 +1,3 @@
-import AppIntents
 import Foundation
 import SwiftData
 import SwiftUI
@@ -6,35 +5,28 @@ import UIKit
 import UserNotifications
 
 struct SettingsView: View {
+    private static let syncTimingModes: [AlertProcessingMode] = [.instant, .dailyPrompt, .manual]
+
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(LiveEngineCoordinator.self) private var liveEngine: LiveEngineCoordinator?
     @AppStorage(AppPreferenceKey.completedOnboarding) private var completedOnboarding = true
-    @AppStorage(ExtractionValidationSettings.strictSpanCoordinatesKey)
-    private var strictSpanCoordinates = ExtractionValidationSettings.defaultStrictSpanCoordinates
     @AppAppearanceState private var appearance
     @AlertProcessingState private var processingState
     @PrimaryCurrencyState private var primaryCurrencyState
     @State private var selectedPrimaryCurrency = PrimaryCurrencySettings.currentCode
     @Query private var alerts: [InboxAlert]
     @Query(sort: \Account.name) private var accounts: [Account]
-    @State private var modelDiagnostic: ModelDiagnostic?
     @State private var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
-    @State private var diagnosticsExpanded = false
-    @State private var retrying = false
     @State private var showingEraseConfirmation = false
     @State private var resultMessage: String?
 
-    private var diagnostics: StorageDiagnostic {
-        StorageDiagnostic.from(statuses: alerts.map(\.status))
-    }
-
-    private var retryEligibleCount: Int {
-        diagnostics.pending + diagnostics.needsReview
+    private var waitingAlertCount: Int {
+        StorageDiagnostic.from(statuses: alerts.map(\.status)).pending
     }
 
     private var isEraseBlocked: Bool {
-        retrying || (liveEngine?.isActive ?? false)
+        liveEngine?.isActive ?? false
     }
 
     private var shortcutCapabilities: ShortcutPlatformCapabilities {
@@ -51,9 +43,9 @@ struct SettingsView: View {
                 $0.canUseOneTapInstall(on: shortcutCapabilities)
             }
             if hasOneTap {
-                return "1-tap templates for Apple Pay, App Notifications & Bank SMS"
+                return "1-tap setup for Apple Pay, App Notifications & Bank SMS"
             }
-            return "Apple Pay, App Notifications & optional Bank SMS"
+            return "Apple Pay, App Notifications & Bank SMS"
         }
         return "Apple Pay & Bank SMS (App Notifications require iOS 27+)"
     }
@@ -62,13 +54,12 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    currencyAndAppearanceSection
+                    generalSection
                     accountsSection
-                    shortcutsIngestionSection
-                    onDeviceAISection
-                    dataAndPrivacySection
-                    advancedDiagnosticsSection
-                    aboutSection
+                    automationsAndSyncSection
+                    privacyAndDataSection
+                    advancedSection
+                    versionFooter
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -90,10 +81,6 @@ struct SettingsView: View {
             }
             .task {
                 await refreshNotificationAuthorizationStatus()
-                guard modelDiagnostic == nil else { return }
-                let loaded = await ModelDiagnostics.loadCurrent()
-                guard !Task.isCancelled else { return }
-                modelDiagnostic = loaded
             }
             .confirmationDialog(
                 "Erase every local record?",
@@ -102,7 +89,7 @@ struct SettingsView: View {
             ) {
                 Button("Erase All Local Data", role: .destructive) { eraseAll() }
             } message: {
-                Text("This cannot be undone. StillCent does not keep a cloud backup.")
+                Text("This cannot be undone. StillCent stores everything only on this iPhone.")
             }
             .alert(
                 "StillCent",
@@ -118,10 +105,10 @@ struct SettingsView: View {
         }
     }
 
-    private var currencyAndAppearanceSection: some View {
+    private var generalSection: some View {
         let isCurrencyConfirmedMatch = primaryCurrencyState.confirmedCode == selectedPrimaryCurrency
 
-        return settingsSection("CURRENCY & APPEARANCE") {
+        return settingsSection("GENERAL") {
             VStack(spacing: 0) {
                 if !primaryCurrencyState.isConfirmed {
                     HStack(spacing: 8) {
@@ -140,18 +127,15 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("Primary currency")
                                 .font(DirectionBFont.bodyMedium)
                                 .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text(
-                                "Used only when a message has no explicit currency. "
-                                    + "Each processing attempt keeps its original snapshot."
-                            )
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                            .fixedSize(horizontal: false, vertical: true)
+                            Text("Default when an alert doesn't specify one")
+                                .font(DirectionBFont.caption)
+                                .foregroundStyle(DirectionBColor.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -161,51 +145,32 @@ struct SettingsView: View {
                             }
                         }
                         .pickerStyle(.menu)
+                        .tint(DirectionBColor.inkPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                         .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+                        .accessibilityIdentifier("settings-primary-currency-picker")
                     }
 
-                    Button {
-                        let waitingAlerts = diagnostics.pending
-                        PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
-                        Task {
-                            let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
-                            await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
+                    if !isCurrencyConfirmedMatch {
+                        Button {
+                            confirmSelectedPrimaryCurrency()
+                        } label: {
+                            Text("Confirm \(selectedPrimaryCurrency)")
+                                .font(DirectionBFont.monoSmall)
+                                .foregroundStyle(DirectionBColor.canvas)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    DirectionBColor.inkPrimary,
+                                    in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
+                                )
                         }
-                        resultMessage =
-                            waitingAlerts > 0
-                            ? "Primary currency confirmed as \(selectedPrimaryCurrency). "
-                                + "Tap Sync on Home to process waiting alerts locally."
-                            : "Primary currency confirmed as \(selectedPrimaryCurrency) for future alert processing."
-                    } label: {
-                        Text(
-                            isCurrencyConfirmedMatch
-                                ? "Confirmed \(selectedPrimaryCurrency)"
-                                : "Confirm \(selectedPrimaryCurrency)"
-                        )
-                        .font(DirectionBFont.monoSmall)
-                        .foregroundStyle(
-                            isCurrencyConfirmedMatch ? DirectionBColor.inkMuted : DirectionBColor.canvas
-                        )
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(
-                            isCurrencyConfirmedMatch ? DirectionBColor.surfaceRecessed : DirectionBColor.inkPrimary,
-                            in: RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
-                        )
-                        .overlay {
-                            if isCurrencyConfirmedMatch {
-                                RoundedRectangle(cornerRadius: DirectionBRadius.row, style: .continuous)
-                                    .strokeBorder(DirectionBColor.rule, lineWidth: DirectionBRadius.hairline)
-                            }
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-confirm-primary-currency")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isCurrencyConfirmedMatch)
-                    .opacity(isCurrencyConfirmedMatch ? 0.65 : 1.0)
-                    .accessibilityIdentifier("settings-confirm-primary-currency")
                 }
+                .animation(.easeInOut(duration: 0.18), value: isCurrencyConfirmedMatch)
                 .padding(14)
 
                 DirectionBHairlineRule()
@@ -287,90 +252,9 @@ struct SettingsView: View {
         }
     }
 
-    private var shortcutsIngestionSection: some View {
-        settingsSection("ALERT PROCESSING & SHORTCUTS") {
+    private var automationsAndSyncSection: some View {
+        settingsSection("AUTOMATIONS & SYNC") {
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Alert processing")
-                            .font(DirectionBFont.bodyMedium)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                        Text("Choose when forwarded Shortcut alerts run locally")
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                    }
-
-                    HStack(spacing: 2) {
-                        ForEach(AlertProcessingMode.allCases) { mode in
-                            let isSelected = processingState.mode == mode
-                            Button {
-                                selectProcessingMode(mode)
-                            } label: {
-                                Text(mode.title)
-                                    .font(DirectionBFont.monoBadge)
-                                    .foregroundStyle(
-                                        isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted
-                                    )
-                                    .directionBSingleLineReadout()
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
-                                    .background {
-                                        if isSelected {
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(DirectionBColor.surface)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                            .accessibilityIdentifier("settings-processing-mode-\(mode.rawValue)")
-                        }
-                    }
-                    .padding(2)
-                    .directionBRecessed(cornerRadius: DirectionBRadius.chip)
-
-                    Text(processingState.mode.summaryDescription)
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-
-                if processingState.mode == .dailyPrompt {
-                    DirectionBHairlineRule()
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Daily prompt time")
-                                .font(DirectionBFont.bodyMedium)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text("Fires only when waiting alerts exist")
-                                .font(DirectionBFont.caption)
-                                .foregroundStyle(DirectionBColor.inkMuted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        DatePicker(
-                            "Daily prompt time",
-                            selection: dailyPromptTimeBinding,
-                            displayedComponents: .hourAndMinute
-                        )
-                        .labelsHidden()
-                        .tint(DirectionBColor.vermilion)
-                        .accessibilityIdentifier("settings-daily-prompt-time-picker")
-                    }
-                    .padding(14)
-                }
-
-                if Self.showsNotificationPermissionRow(for: processingState.mode) {
-                    DirectionBHairlineRule()
-
-                    notificationPermissionRow
-                        .padding(14)
-                }
-
-                DirectionBHairlineRule()
-
                 NavigationLink {
                     AutomationSetupView(capabilities: shortcutCapabilities)
                 } label: {
@@ -416,141 +300,98 @@ struct SettingsView: View {
                 DirectionBHairlineRule()
 
                 VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sync timing")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text("Choose when incoming alerts are read on this iPhone")
+                            .font(DirectionBFont.caption)
+                            .foregroundStyle(DirectionBColor.inkMuted)
+                    }
+
+                    HStack(spacing: 2) {
+                        ForEach(Self.syncTimingModes) { mode in
+                            let isSelected = processingState.mode == mode
+                            Button {
+                                selectProcessingMode(mode)
+                            } label: {
+                                Text(mode.title)
+                                    .font(DirectionBFont.monoBadge)
+                                    .foregroundStyle(
+                                        isSelected ? DirectionBColor.inkPrimary : DirectionBColor.inkMuted
+                                    )
+                                    .directionBSingleLineReadout()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background {
+                                        if isSelected {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(DirectionBColor.surface)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("settings-processing-mode-\(mode.rawValue)")
+                        }
+                    }
+                    .padding(2)
+                    .directionBRecessed(cornerRadius: DirectionBRadius.chip)
+
+                    Text(syncTimingSummary(for: processingState.mode))
+                        .font(DirectionBFont.caption)
+                        .foregroundStyle(DirectionBColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+
+                if processingState.mode == .dailyPrompt {
+                    DirectionBHairlineRule()
+
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Open Shortcuts App")
+                            Text("Daily reminder")
                                 .font(DirectionBFont.bodyMedium)
                                 .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text("Automations are personal OS settings")
+                            Text("Count-only reminder when alerts are waiting")
                                 .font(DirectionBFont.caption)
                                 .foregroundStyle(DirectionBColor.inkMuted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if let shortcutsURL = URL(string: "shortcuts://") {
-                            Link("Launch ↗", destination: shortcutsURL)
-                                .font(DirectionBFont.monoSmall)
-                                .foregroundStyle(DirectionBColor.vermilion)
-                        }
-                    }
-
-                    ShortcutsLink()
-                        .shortcutsLinkStyle(.automaticOutline)
-                }
-                .padding(14)
-
-                DirectionBHairlineRule()
-
-                Button {
-                    Task { await retrySavedAlerts() }
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Retry Saved Alerts")
-                                .font(DirectionBFont.bodyMedium)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text(
-                                retryEligibleCount > 0
-                                    ? "Re-run extractor on \(retryEligibleCount) saved "
-                                        + "alert\(retryEligibleCount == 1 ? "" : "s")"
-                                    : "No waiting or review alerts to retry"
-                            )
-                            .font(DirectionBFont.caption)
-                            .foregroundStyle(DirectionBColor.inkMuted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text(retrying ? "Retrying…" : "Retry")
-                            .font(DirectionBFont.monoSmall)
-                            .foregroundStyle(DirectionBColor.vermilion)
-                    }
-                    .padding(14)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(retrying || retryEligibleCount == 0)
-                .opacity((retrying || retryEligibleCount == 0) ? 0.5 : 1.0)
-                .accessibilityIdentifier("retry-saved-alerts")
-            }
-        }
-    }
-
-    private var onDeviceAISection: some View {
-        let statusLabel: String
-        let statusColor: Color
-        if let modelDiagnostic {
-            statusLabel = modelDiagnostic.isReady ? "Available" : "Unavailable"
-            statusColor = modelDiagnostic.isReady ? DirectionBColor.green : DirectionBColor.amber
-        } else {
-            statusLabel = "Checking…"
-            statusColor = DirectionBColor.inkMuted
-        }
-
-        return settingsSection("ON-DEVICE AI") {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("Apple Foundation Models")
-                            .font(DirectionBFont.cardTitle)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                        Spacer(minLength: 8)
-                        Text(statusLabel)
-                            .font(DirectionBFont.monoSmall)
-                            .foregroundStyle(statusColor)
-                            .directionBSingleLineReadout()
-                    }
-
-                    Text(
-                        modelDiagnostic?.detail
-                            ?? "System on-device language model. No cloud inference or external API calls."
-                    )
-                    .font(DirectionBFont.caption)
-                    .foregroundStyle(DirectionBColor.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-
-                DirectionBHairlineRule()
-
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Strict span coordinate check")
-                            .font(DirectionBFont.bodyMedium)
-                            .foregroundStyle(DirectionBColor.inkPrimary)
-                        Text(
-                            "When off, extracted evidence text is verified verbatim without requiring "
-                                + "exact model offsets."
+                        DatePicker(
+                            "Daily reminder",
+                            selection: dailyPromptTimeBinding,
+                            displayedComponents: .hourAndMinute
                         )
-                        .font(DirectionBFont.caption)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Toggle("Strict span coordinate check", isOn: $strictSpanCoordinates)
                         .labelsHidden()
                         .tint(DirectionBColor.vermilion)
-                        .accessibilityIdentifier("settings-strict-span-coordinates")
+                        .accessibilityIdentifier("settings-daily-prompt-time-picker")
+                    }
+                    .padding(14)
                 }
-                .padding(14)
+
+                if Self.showsNotificationPermissionRow(for: processingState.mode) {
+                    DirectionBHairlineRule()
+
+                    notificationPermissionRow
+                        .padding(14)
+                }
             }
         }
     }
 
-    private var dataAndPrivacySection: some View {
-        settingsSection("DATA & PRIVACY") {
+    private var privacyAndDataSection: some View {
+        settingsSection("PRIVACY & DATA") {
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(
-                        "Saved transactions keep the original forwarded alert body locally inside the "
-                            + "encrypted store as audit evidence."
-                    )
-                    .font(DirectionBFont.body)
-                    .foregroundStyle(DirectionBColor.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("100% On-Device Storage")
+                        .font(DirectionBFont.bodyMedium)
+                        .foregroundStyle(DirectionBColor.inkPrimary)
 
                     Text(
-                        "Alerts rejected as non-transactions are erased into body-free tombstones. No cloud sync."
+                        "Transactions and original alerts stay encrypted on this iPhone. "
+                            + "Non-transaction messages are cleared automatically, with no cloud sync or analytics."
                     )
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
@@ -576,6 +417,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-privacy-details-link")
 
                 DirectionBHairlineRule()
 
@@ -595,13 +437,14 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-show-onboarding-button")
 
                 DirectionBHairlineRule()
 
                 Button {
                     showingEraseConfirmation = true
                 } label: {
-                    Text("Erase all local financial data")
+                    Text("Erase All Local Data")
                         .font(DirectionBFont.caption.weight(.medium))
                         .foregroundStyle(DirectionBColor.vermilion)
                         .frame(maxWidth: .infinity)
@@ -624,89 +467,41 @@ struct SettingsView: View {
         }
     }
 
-    private var advancedDiagnosticsSection: some View {
-        settingsSection("ADVANCED DIAGNOSTICS") {
-            VStack(spacing: 0) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        diagnosticsExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(diagnosticsExpanded ? "Hide technical details" : "Show technical details")
-                                .font(DirectionBFont.bodyMedium)
-                                .foregroundStyle(DirectionBColor.inkPrimary)
-                            Text("Local inbox counts & diagnostic counters")
-                                .font(DirectionBFont.caption)
-                                .foregroundStyle(DirectionBColor.inkMuted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text(diagnosticsExpanded ? "−" : "+")
-                            .font(DirectionBFont.monoAmount)
-                            .foregroundStyle(DirectionBColor.vermilion)
-                    }
-                    .padding(14)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings-diagnostics-toggle")
-
-                if diagnosticsExpanded {
-                    DirectionBHairlineRule()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Local Inbox Diagnostics")
-                            .font(DirectionBFont.monoEyebrow)
+    private var advancedSection: some View {
+        settingsSection("ADVANCED") {
+            NavigationLink {
+                DiagnosticsView()
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Diagnostics & Processing")
+                            .font(DirectionBFont.bodyMedium)
+                            .foregroundStyle(DirectionBColor.inkPrimary)
+                        Text("On-device AI status, inbox counters, retry & validation")
+                            .font(DirectionBFont.caption)
                             .foregroundStyle(DirectionBColor.inkMuted)
-
-                        DiagnosticRow(title: "Waiting", value: diagnostics.pending, color: DirectionBColor.inkPrimary)
-                        DiagnosticRow(
-                            title: "Needs review",
-                            value: diagnostics.needsReview,
-                            color: DirectionBColor.vermilion
-                        )
-                        DiagnosticRow(title: "Imported", value: diagnostics.imported, color: DirectionBColor.green)
-                        DiagnosticRow(
-                            title: "Rejected safely",
-                            value: diagnostics.rejected,
-                            color: DirectionBColor.inkMuted
-                        )
-                        DiagnosticRow(
-                            title: "Duplicates",
-                            value: diagnostics.duplicates,
-                            color: DirectionBColor.inkMuted
-                        )
                     }
-                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DirectionBColor.inkMuted)
                 }
+                .padding(14)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-diagnostics-toggle")
         }
     }
 
-    private var aboutSection: some View {
-        settingsSection("ABOUT") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("StillCent")
-                        .font(DirectionBFont.cardTitle)
-                        .foregroundStyle(DirectionBColor.inkPrimary)
-                    Spacer(minLength: 8)
-                    Text("v\(appVersion)")
-                        .font(DirectionBFont.monoSmall)
-                        .foregroundStyle(DirectionBColor.inkMuted)
-                }
-
-                Text(
-                    "On-device money tracking. No logging. No cloud. Every cent. Minimum iOS 26.0."
-                )
-                .font(DirectionBFont.caption)
-                .foregroundStyle(DirectionBColor.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(14)
-        }
+    private var versionFooter: some View {
+        Text("StillCent · v\(appVersion)")
+            .font(DirectionBFont.monoSmall)
+            .foregroundStyle(DirectionBColor.inkMuted)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 4)
+            .accessibilityIdentifier("settings-version-footer")
     }
 
     private func settingsSection<Content: View>(
@@ -726,45 +521,32 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "\(version) (\(build))"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
     }
 
-    private func retrySavedAlerts() async {
-        guard primaryCurrencyState.confirmedCode != nil else {
-            resultMessage = "Confirm a primary currency before processing saved alerts."
-            return
+    private func confirmSelectedPrimaryCurrency() {
+        let waitingAlerts = waitingAlertCount
+        PrimaryCurrencySettings.confirm(selectedPrimaryCurrency)
+        Task {
+            let pendingCount = AlertIngestionService.pendingAlertCount(in: modelContext)
+            await DailySyncNotificationManager.refreshDailySchedule(pendingCount: pendingCount)
         }
-        retrying = true
-        defer { retrying = false }
-        let before = LocalDataService(context: modelContext).diagnostics()
-        let sessionToken = liveEngine?.beginSession()
-        let retriedCount = RetryCountBox()
-        let task = Task { @MainActor in
-            let service = AlertIngestionService(
-                context: modelContext,
-                liveObserver: liveEngine?.makeIngestionObserver(sessionToken: sessionToken)
-            )
-            retriedCount.value = await service.processPending(limit: 20, includeNeedsReview: true)
+        resultMessage =
+            waitingAlerts > 0
+            ? "Primary currency confirmed as \(selectedPrimaryCurrency). "
+                + "Tap Sync Now on Home to process waiting alerts locally."
+            : "Primary currency confirmed as \(selectedPrimaryCurrency) for future alerts."
+    }
+
+    private func syncTimingSummary(for mode: AlertProcessingMode) -> String {
+        switch mode {
+        case .instant:
+            "Reads incoming alerts on this iPhone right away. Any alert paused while locked stays queued for Home."
+        case .dailyPrompt:
+            "Holds incoming alerts until your daily reminder time, then notifies you when alerts are waiting."
+        case .manual:
+            "Holds incoming alerts quietly on this iPhone until you tap Sync Now on Home."
         }
-        if let sessionToken {
-            liveEngine?.registerTask(task, for: sessionToken)
-        }
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        let retried = retriedCount.value
-        if let sessionToken {
-            liveEngine?.finishSession(sessionToken)
-        }
-        let after = LocalDataService(context: modelContext).diagnostics()
-        resultMessage = Self.retryStatusMessage(retried: retried, before: before, after: after)
-        await DailySyncNotificationManager.refreshDailySchedule(
-            pendingCount: AlertIngestionService.pendingAlertCount(in: modelContext)
-        )
     }
 
     nonisolated static func retryStatusMessage(
@@ -772,25 +554,7 @@ struct SettingsView: View {
         before: StorageDiagnostic,
         after: StorageDiagnostic
     ) -> String {
-        guard retried > 0 else {
-            return "No saved alerts could be retried right now. "
-                + "Check the on-device model status or review them directly in Transactions."
-        }
-        var parts = ["Retried \(retried) saved alert\(retried == 1 ? "" : "s") locally."]
-        let newlyImported = max(0, after.imported - before.imported)
-        let newlyRejected = max(0, after.rejected - before.rejected)
-        if newlyImported > 0 {
-            parts.append("\(newlyImported) imported.")
-        }
-        if newlyRejected > 0 {
-            let noun = newlyRejected == 1 ? "non-transaction" : "non-transactions"
-            parts.append("\(newlyRejected) cleared as \(noun).")
-        }
-        if after.needsReview > 0 {
-            let verb = after.needsReview == 1 ? "needs" : "need"
-            parts.append("\(after.needsReview) still \(verb) review.")
-        }
-        return parts.joined(separator: " ")
+        DiagnosticsView.retryStatusMessage(retried: retried, before: before, after: after)
     }
 
     private var dailyPromptTimeBinding: Binding<Date> {
@@ -947,74 +711,55 @@ struct SettingsView: View {
     }
 }
 
-private final class RetryCountBox {
-    var value = 0
-}
-
-private struct DiagnosticRow: View {
-    let title: String
-    let value: Int
-    let color: Color
-
-    var body: some View {
-        HStack {
-            Text(title)
-                .font(DirectionBFont.caption)
-                .foregroundStyle(DirectionBColor.inkMuted)
-            Spacer(minLength: 8)
-            Text(value, format: .number)
-                .font(DirectionBFont.monoSmall)
-                .foregroundStyle(color)
-                .monospacedDigit()
-        }
-    }
-}
-
 private struct PrivacyDetailsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 sectionCard("LOCAL PROCESSING") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Apple Foundation Models runs on device", systemImage: "apple.intelligence")
-                        Label("No network client or analytics SDK", systemImage: "network.slash")
-                        Label("No CloudKit transaction sync", systemImage: "icloud.slash")
+                        Label("Apple Intelligence runs on this iPhone", systemImage: "apple.intelligence")
+                        Label("No network client or analytics", systemImage: "network.slash")
+                        Label("No cloud sync or external servers", systemImage: "icloud.slash")
                     }
                     .font(DirectionBFont.bodyMedium)
                     .foregroundStyle(DirectionBColor.inkPrimary)
                     .padding(14)
                 }
 
-                sectionCard("AUTOMATIC SAVING AND REVIEW") {
+                sectionCard("AUTOMATIC SAVING & CONFIRMATION") {
                     Text(
-                        "Valid transaction alerts for accounts you have already confirmed are saved automatically "
-                            + "on this iPhone. Alerts with unrecognized or ambiguous accounts, possible duplicates "
-                            + "within 5 minutes, or incomplete extractions wait in Needs Review."
+                        "Payment alerts for accounts you have already confirmed are saved automatically "
+                            + "on this iPhone. Alerts from unrecognized or ambiguous accounts, possible duplicates "
+                            + "within 5 minutes, or incomplete messages wait for your quick confirmation."
                     )
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
                 }
 
-                sectionCard("EVIDENCE AND TOMBSTONES") {
+                sectionCard("ORIGINAL ALERTS & CLEANUP") {
                     Text(
-                        "Confirmed transactions keep their local alert evidence attached so you can audit extractions. "
-                            + "Alerts excluded by the local prefilter, classified as non-transactions by the model, "
-                            + "or rejected by you in Review erase their raw message body, sender, and model artifacts "
-                            + "into body-free tombstones."
+                        "Saved transactions keep their original alert text encrypted on this iPhone so you can "
+                            + "verify details anytime. Alerts identified as non-transactions or dismissed by you "
+                            + "automatically erase their message text, sender, and processing details, keeping only "
+                            + "a minimal anonymous marker so the same message isn't imported again."
                     )
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
                 }
 
                 sectionCard("DEVICE PROTECTION") {
                     Text(
-                        "The database is excluded from device backup and protected until the first device unlock "
-                            + "after reboot, allowing Shortcuts to save alerts while locked."
+                        "Your StillCent database is excluded from device backups and protected by iOS encryption "
+                            + "after your first unlock following a restart, allowing Shortcuts to save alerts while "
+                            + "your iPhone is locked."
                     )
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
                 }
             }

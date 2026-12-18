@@ -65,9 +65,9 @@ struct ShortcutConnectionStatusBanner: View {
     private var statusHeadline: String {
         if snapshot.isAnyChannelConnected {
             let active = max(activeVisibleChannelCount, snapshot.connectedChannelCount)
-            return "Connected · \(active) of \(visibleKinds.count) channels active"
+            return "Connected · \(active) of \(visibleKinds.count) active"
         }
-        return "Waiting for first shortcut alert…"
+        return "Waiting for first alert…"
     }
 
     var body: some View {
@@ -82,7 +82,7 @@ struct ShortcutConnectionStatusBanner: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !isCompact && !snapshot.isAnyChannelConnected {
-                        Text("Alerts forwarded from Apple Shortcuts update this status automatically.")
+                        Text("Updates automatically as soon as Apple Shortcuts sends your first alert.")
                             .font(DirectionBFont.caption)
                             .foregroundStyle(DirectionBColor.inkMuted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -90,7 +90,7 @@ struct ShortcutConnectionStatusBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(snapshot.isAnyChannelConnected ? "LIVE" : "PENDING")
+                Text(snapshot.isAnyChannelConnected ? "LIVE" : "READY")
                     .font(DirectionBFont.monoBadge)
                     .foregroundStyle(
                         snapshot.isAnyChannelConnected ? DirectionBColor.green : DirectionBColor.amber
@@ -212,6 +212,17 @@ struct ShortcutTemplateCard: View {
         template.isSupported(on: capabilities)
     }
 
+    private var consumerSubtitle: String {
+        switch template.kind {
+        case .applePay:
+            "Logs automatically whenever you tap Apple Pay on iPhone or Apple Watch."
+        case .appNotifications:
+            "Captures banking, UPI, and wallet notifications from the apps you choose."
+        case .bankSMS:
+            "Optional backup for bank text messages — duplicates merge automatically."
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(eyebrowText)
@@ -284,7 +295,7 @@ struct ShortcutTemplateCard: View {
                     }
                 }
 
-                Text(template.subtitle)
+                Text(consumerSubtitle)
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -294,9 +305,9 @@ struct ShortcutTemplateCard: View {
 
     private var unsupportedIOS26Content: some View {
         Text(
-            "Apple introduced the Notification automation trigger in iOS 27. "
-                + "Update to iOS 27+ to capture banking, UPI, and wallet notifications automatically — "
-                + "Apple Pay, Bank SMS, and manual entry work right now on iOS 26."
+            "Notification automations require iOS 27 or later. "
+                + "Update to capture banking, UPI, and wallet notifications automatically — "
+                + "Apple Pay and Bank SMS work right now on iOS 26."
         )
         .font(DirectionBFont.caption)
         .foregroundStyle(DirectionBColor.inkMuted)
@@ -322,7 +333,7 @@ struct ShortcutTemplateCard: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("AFTER TAPPING ADD SHORTCUT")
+                Text("AFTER ADDING")
                     .font(DirectionBFont.monoEyebrow)
                     .foregroundStyle(DirectionBColor.inkMuted)
 
@@ -381,7 +392,7 @@ struct ShortcutTemplateCard: View {
     private var manualSetupContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if capabilities.supportsShareableAutomations {
-                Text("Manual setup is active until the 1-tap iCloud template link is configured.")
+                Text("Follow these steps in Apple Shortcuts to connect this channel.")
                     .font(DirectionBFont.caption)
                     .foregroundStyle(DirectionBColor.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -432,10 +443,10 @@ struct ShortcutTemplateCard: View {
         case .applePay:
             nil
         case .appNotifications:
-            "Do not select StillCent in the Notification trigger to avoid feedback loops."
+            "Leave StillCent unchecked in the Notification trigger to avoid loops."
         case .bankSMS:
-            "When both a Wallet/App alert and a Bank SMS arrive for the same payment, "
-                + "StillCent merges them locally with zero double counting."
+            "If both a Wallet or App alert and a Bank SMS arrive for the same payment, "
+                + "StillCent merges them automatically."
         }
     }
 }
