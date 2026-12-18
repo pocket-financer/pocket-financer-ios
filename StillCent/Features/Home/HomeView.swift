@@ -297,23 +297,27 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 8) {
-                        RamsCounterbalanceMark(size: 22)
+                    HStack(alignment: .center, spacing: 8) {
+                        RamsCounterbalanceMark(size: 24)
 
-                        VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text("StillCent")
-                                .font(DirectionBFont.cardTitle)
+                                .font(.system(size: 13.5, weight: .semibold, design: .default))
                                 .foregroundStyle(DirectionBColor.inkPrimary)
                                 .lineLimit(1)
 
                             Text("ON-DEVICE · \(primaryCurrency.currentCode)")
-                                .font(DirectionBFont.monoEyebrow)
+                                .font(.system(size: 9, weight: .medium, design: .monospaced).monospacedDigit())
+                                .tracking(0.3)
                                 .foregroundStyle(DirectionBColor.inkMuted)
                                 .lineLimit(1)
                         }
-                        .fixedSize(horizontal: true, vertical: false)
+                        .fixedSize(horizontal: true, vertical: true)
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.leading, 2)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
